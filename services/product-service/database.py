@@ -8,10 +8,13 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-# Load environment variables from the repository root .env file.
-# parents[2] moves up from services/product-service/database.py -> repo root.
-ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+# Load environment variables from the repository root .env file when running locally.
+# Inside Docker containers, .env does not exist and env vars are passed directly.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
 
 DB_USER = os.getenv("DB_USER", "shop")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")

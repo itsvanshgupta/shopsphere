@@ -14,9 +14,12 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import User
 
-# Load JWT settings from the repository root .env file.
-ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+# Load JWT settings from the repository root .env file when running locally.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
 
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))

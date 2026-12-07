@@ -8,9 +8,12 @@ from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-# Load the same root .env file used by user-service so JWT_SECRET matches.
-ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+# Load the same root .env file used by user-service when running locally.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
 
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"

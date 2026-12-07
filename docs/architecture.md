@@ -2,25 +2,23 @@
 
 ```mermaid
 flowchart LR
-    Customer["Customer"] --> Frontend["Frontend"]
-    Frontend --> Gateway["API Gateway"]
+    Customer["Customer"] -->|"HTTP :8080"| Gateway["Nginx API Gateway (:8080)"]
 
-    Gateway --> UserService["User Service (8001)"]
-    Gateway --> ProductService["Product Service (8002)"]
-    Gateway --> OrderService["Order Service (8003)"]
-    Gateway --> PaymentService["Payment Service (8004)"]
-    Gateway --> NotificationService["Notification Service (8005)"]
-    Gateway --> AIService["AI Service (8006)"]
+    subgraph DockerNetwork["Docker Network (shopsphere-net)"]
+        Gateway -->|"/api/users/*"| UserService["User Service (:8001)"]
+        Gateway -->|"/api/products*"| ProductService["Product Service (:8002)"]
+        Gateway -->|"/api/orders*"| OrderService["Order Service (:8003)"]
 
-    OrderService --> SQS["SQS Queue"]
-    SQS --> PaymentService
-    SQS --> NotificationService
+        OrderService -->|"HTTP (price & stock)"| ProductService
 
-    AIService --> LLM["External LLM API"]
+        UserService --> MySQL[("MySQL 8.4 (:3306)\nuserdb | productdb | orderdb")]
+        ProductService --> MySQL
+        OrderService --> MySQL
+    end
 ```
 
-1. A customer interacts with the ShopSphere web frontend, which sends all backend requests through a single API Gateway.
-2. The API Gateway routes incoming requests to the six microservices: User, Product, Order, Payment, Notification, and AI.
-3. When an order is placed, the Order Service sends an event to an SQS Queue so downstream tasks happen asynchronously.
-4. The Payment Service and Notification Service read from the SQS Queue to process payments and alert customers independently.
-5. The AI Service connects to an external LLM API to provide intelligent product recommendations and shopping assistance.
+1. All customer traffic enters through a single public entry point: the Nginx API Gateway on port `8080`.
+2. The microservices and MySQL run inside the private `shopsphere-net` Docker network and are not exposed directly to the public.
+3. Nginx routes `/api/users/`, `/api/products`, and `/api/orders` to the matching FastAPI container while enforcing rate limits and attaching `X-Request-ID`.
+4. The Order Service calls the Product Service directly over the Docker network to fetch real prices and reserve stock before saving an order.
+5. Each service reads and writes only its own database (`userdb`, `productdb`, `orderdb`) inside MySQL.

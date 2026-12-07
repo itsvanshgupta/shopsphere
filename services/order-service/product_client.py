@@ -7,9 +7,12 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import HTTPException, status
 
-# Load PRODUCT_SERVICE_URL from the repository root .env file.
-ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+# Load PRODUCT_SERVICE_URL from the repository root .env file when running locally.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
 
 PRODUCT_SERVICE_URL = os.getenv("PRODUCT_SERVICE_URL", "http://localhost:8002").rstrip("/")
 REQUEST_TIMEOUT_SECONDS = 3.0
