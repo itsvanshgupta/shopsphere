@@ -7,7 +7,7 @@ import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, update
+from sqlalchemy import inspect, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -42,11 +42,26 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
             time.sleep(delay_seconds)
 
 
+def ensure_external_id_column() -> None:
+    """Add external_id column if the products table was created before Day 3."""
+    inspector = inspect(engine)
+    columns = [col["name"] for col in inspector.get_columns("products")]
+    if "external_id" not in columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE products "
+                    "ADD COLUMN external_id VARCHAR(64) NULL UNIQUE AFTER id"
+                )
+            )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup checks, create tables, and seed initial sample products."""
     wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
+    ensure_external_id_column()
 
     # Seed sample products once when the products table is empty.
     db = SessionLocal()

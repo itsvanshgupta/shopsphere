@@ -1,10 +1,224 @@
-# Run: uvicorn main:app --reload --port 8003
+# Run: python -m uvicorn main:app --reload --port 8003
 
-from fastapi import FastAPI
+"""FastAPI entry point for the ShopSphere Order Service."""
 
-app = FastAPI(title="order-service")
+from contextlib import asynccontextmanager
+from decimal import Decimal
+import time
+
+from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import func, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, selectinload
+
+from database import Base, engine, get_db
+from models import Order, OrderItem
+from product_client import change_stock, get_product
+from schemas import (
+    MonthlyOrderStat,
+    OrderCreate,
+    OrderListResponse,
+    OrderResponse,
+    OrderStatsResponse,
+)
+from security import get_current_user_id
+
+
+def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
+    """Try connecting to MySQL up to max_retries times before failing."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            return
+        except SQLAlchemyError as exc:
+            if attempt == max_retries:
+                raise RuntimeError(
+                    f"Could not connect to MySQL after {max_retries} attempts"
+                ) from exc
+            print(
+                f"MySQL not ready (attempt {attempt}/{max_retries}). "
+                f"Retrying in {delay_seconds}s..."
+            )
+            time.sleep(delay_seconds)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run startup checks and create order tables automatically."""
+    wait_for_database(max_retries=5, delay_seconds=3)
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(title="ShopSphere Order Service", lifespan=lifespan)
+
+# Development only: allow all origins so frontend/local tools can call this API easily.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
 def health():
+    """Health check endpoint used to verify the service is running."""
     return {"service": "order-service", "status": "ok"}
+
+
+def _restore_stock(reduced_items: list[tuple[int, int]]) -> None:
+    """Give back reserved stock in reverse order if creating an order fails."""
+    for product_id, quantity in reversed(reduced_items):
+        try:
+            change_stock(product_id, quantity)
+        except HTTPException:
+            # Keep trying to restore remaining items even if one rollback call fails.
+            pass
+
+
+@app.post(
+    "/orders",
+    response_model=OrderResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_order(
+    payload: OrderCreate,
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Create a new order after verifying prices and reserving stock via Product Service."""
+    reduced_items: list[tuple[int, int]] = []
+    order_items_to_save: list[OrderItem] = []
+    total_amount = Decimal("0.00")
+
+    try:
+        for item in payload.items:
+            # Always look up the real price from Product Service (never trust client prices).
+            product = get_product(item.product_id)
+            unit_price = Decimal(str(product["price"]))
+
+            # Reduce stock on Product Service; raises 409 if not enough stock.
+            change_stock(item.product_id, -item.quantity)
+            reduced_items.append((item.product_id, item.quantity))
+
+            total_amount += unit_price * item.quantity
+            order_items_to_save.append(
+                OrderItem(
+                    product_id=item.product_id,
+                    quantity=item.quantity,
+                    unit_price=unit_price,
+                    freight_value=Decimal("0.00"),
+                )
+            )
+
+        order = Order(
+            user_id=user_id,
+            status="PENDING",
+            total_amount=total_amount,
+            items=order_items_to_save,
+        )
+        db.add(order)
+        db.commit()
+        db.refresh(order)
+        return order
+    except Exception:
+        db.rollback()
+        _restore_stock(reduced_items)
+        raise
+
+
+@app.get("/orders", response_model=OrderListResponse)
+def list_my_orders(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """List the logged-in user's orders, newest first."""
+    base_query = db.query(Order).filter(Order.user_id == user_id)
+    total = base_query.count()
+    offset = (page - 1) * page_size
+
+    orders = (
+        base_query.options(selectinload(Order.items))
+        .order_by(Order.created_at.desc(), Order.id.desc())
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+
+    return OrderListResponse(
+        items=orders,
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+# Important: /orders/stats must be defined BEFORE /orders/{order_id}
+# so FastAPI does not try to parse "stats" as an integer order_id.
+@app.get("/orders/stats", response_model=OrderStatsResponse)
+def get_order_stats(db: Session = Depends(get_db)):
+    """Return total orders, total revenue, status breakdown, and monthly counts."""
+    total_orders = db.query(func.count(Order.id)).scalar() or 0
+    total_revenue = db.query(func.coalesce(func.sum(Order.total_amount), 0)).scalar() or 0
+
+    status_rows = (
+        db.query(Order.status, func.count(Order.id))
+        .group_by(Order.status)
+        .all()
+    )
+    orders_by_status = {row_status: count for row_status, count in status_rows}
+
+    month_expr = func.date_format(Order.created_at, "%Y-%m")
+    monthly_rows = (
+        db.query(month_expr.label("month"), func.count(Order.id).label("orders"))
+        .group_by(month_expr)
+        .order_by(month_expr)
+        .all()
+    )
+    orders_per_month = [
+        MonthlyOrderStat(month=row.month, orders=row.orders)
+        for row in monthly_rows
+        if row.month is not None
+    ]
+
+    return OrderStatsResponse(
+        total_orders=total_orders,
+        total_revenue=float(total_revenue),
+        orders_by_status=orders_by_status,
+        orders_per_month=orders_per_month,
+    )
+
+
+@app.get("/orders/{order_id}", response_model=OrderResponse)
+def get_order(
+    order_id: int,
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Fetch a single order and its items if it belongs to the user (or is an imported Olist order)."""
+    order = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.id == order_id)
+        .first()
+    )
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    # Imported Olist orders have user_id=None and can be read by any logged-in user.
+    if order.user_id is not None and order.user_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this order",
+        )
+
+    return order

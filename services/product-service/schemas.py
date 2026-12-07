@@ -37,6 +37,7 @@ class ProductResponse(BaseModel):
     """Product details returned in API responses."""
 
     id: int
+    external_id: str | None = None
     name: str
     description: str
     category: str

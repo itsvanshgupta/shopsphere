@@ -1,6 +1,6 @@
 # Product Service
 
-Manages ShopSphere's product catalog, search and filtering, inventory stock updates, and initial sample product seeding backed by MySQL (`productdb`).
+Manages ShopSphere's product catalog, search and filtering, inventory stock updates, and initial sample product seeding backed by MySQL (`productdb`). Supports optional `external_id` mapping for imported Olist catalog items.
 
 ## Endpoints
 

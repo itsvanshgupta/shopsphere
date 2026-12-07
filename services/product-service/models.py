@@ -15,6 +15,9 @@ class Product(Base):
     __tablename__ = "products"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    external_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True
+    )
     name: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     category: Mapped[str] = mapped_column(String(100), index=True, nullable=False)

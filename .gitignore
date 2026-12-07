@@ -228,5 +228,6 @@ __marimo__/
 *.tfstate.backup
 .terraform/
 data/*.csv
+data/**/*.csv
 node_modules/
 
