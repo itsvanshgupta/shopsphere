@@ -1,10 +1,132 @@
-# Run: uvicorn main:app --reload --port 8001
+# Run: python -m uvicorn main:app --reload --port 8001
 
-from fastapi import FastAPI
+"""FastAPI entry point for the ShopSphere User Service."""
 
-app = FastAPI(title="user-service")
+from contextlib import asynccontextmanager
+import time
+
+from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from database import Base, engine, get_db
+from models import User
+from schemas import (
+    TokenResponse,
+    UserLogin,
+    UserPublicResponse,
+    UserRegister,
+    UserResponse,
+)
+from security import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    verify_password,
+)
+
+
+def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
+    """Try connecting to MySQL up to max_retries times before failing."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            return
+        except SQLAlchemyError as exc:
+            if attempt == max_retries:
+                raise RuntimeError(
+                    f"Could not connect to MySQL after {max_retries} attempts"
+                ) from exc
+            print(
+                f"MySQL not ready (attempt {attempt}/{max_retries}). "
+                f"Retrying in {delay_seconds}s..."
+            )
+            time.sleep(delay_seconds)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run startup checks and create database tables automatically."""
+    wait_for_database(max_retries=5, delay_seconds=3)
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(title="ShopSphere User Service", lifespan=lifespan)
+
+# Development only: allow all origins so frontend/local tools can call this API easily.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
 def health():
+    """Health check endpoint used to verify the service is running."""
     return {"service": "user-service", "status": "ok"}
+
+
+@app.post(
+    "/users/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def register_user(payload: UserRegister, db: Session = Depends(get_db)):
+    """Register a new user with a hashed password."""
+    existing_user = db.query(User).filter(User.email == payload.email).first()
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with this email already exists",
+        )
+
+    new_user = User(
+        email=payload.email,
+        full_name=payload.full_name,
+        hashed_password=hash_password(payload.password),
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return new_user
+
+
+@app.post("/users/login", response_model=TokenResponse)
+def login_user(payload: UserLogin, db: Session = Depends(get_db)):
+    """Verify user credentials and return a JWT bearer token."""
+    user = db.query(User).filter(User.email == payload.email).first()
+    if not user or not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    # Store the user ID in the standard JWT 'sub' (subject) claim as a string.
+    token = create_access_token({"sub": str(user.id)})
+    return TokenResponse(access_token=token, token_type="bearer")
+
+
+# Important: /users/me must be defined BEFORE /users/{user_id} so "me" is not treated as an ID.
+@app.get("/users/me", response_model=UserResponse)
+def get_me(current_user: User = Depends(get_current_user)):
+    """Return the profile of the currently authenticated user."""
+    return current_user
+
+
+@app.get("/users/{user_id}", response_model=UserPublicResponse)
+def get_user_public(user_id: int, db: Session = Depends(get_db)):
+    """Return basic public info (id, full_name) for other microservices."""
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    return user
