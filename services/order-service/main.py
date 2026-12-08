@@ -5,16 +5,20 @@
 from contextlib import asynccontextmanager
 from decimal import Decimal
 import logging
+import os
+from pathlib import Path
 import time
 import uuid
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from database import Base, engine, get_db
+from consumer import SqsConsumer
+from database import Base, SessionLocal, engine, get_db
 from models import Order, OrderItem
 from product_client import change_stock, get_product
 from schemas import (
@@ -27,6 +31,18 @@ from schemas import (
 from security import get_current_user_id
 from sqs_publisher import publish_event
 
+# Load root .env when running locally; inside Docker, env vars are passed directly.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
+
+SQS_ORDER_CREATED_URL = os.getenv("SQS_ORDER_CREATED_URL", "")
+SQS_PAYMENT_RESULT_URL = os.getenv("SQS_PAYMENT_RESULT_URL", "")
+SQS_NOTIFICATIONS_URL = os.getenv("SQS_NOTIFICATIONS_URL", "")
+
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("order-service")
 
 
@@ -49,12 +65,97 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
             time.sleep(delay_seconds)
 
 
+def handle_payment_result(event: dict) -> None:
+    """Handle payment.completed / payment.failed events from Payment Service."""
+    event_type = event.get("event_type", "")
+    payload = event.get("payload", {})
+    trace_id = event.get("trace_id") or str(uuid.uuid4())
+    order_id = int(payload["order_id"])
+
+    db = SessionLocal()
+    try:
+        order = (
+            db.query(Order)
+            .options(selectinload(Order.items))
+            .filter(Order.id == order_id)
+            .first()
+        )
+        if not order:
+            # Missing order should not retry forever in SQS.
+            logger.warning(
+                "Received %s for unknown order_id=%s (trace_id=%s)",
+                event_type,
+                order_id,
+                trace_id,
+            )
+            return
+
+        # Idempotency check: skip if the order was already finalized earlier.
+        if order.status in ("PAID", "CANCELLED"):
+            logger.info(
+                "Order %s already has status=%s; skipping %s (trace_id=%s)",
+                order.id,
+                order.status,
+                event_type,
+                trace_id,
+            )
+            return
+
+        if event_type == "payment.completed" and order.status == "PENDING":
+            order.status = "PAID"
+            db.commit()
+
+            publish_event(
+                os.getenv("SQS_NOTIFICATIONS_URL", SQS_NOTIFICATIONS_URL),
+                "order.confirmed",
+                {
+                    "order_id": order.id,
+                    "user_id": order.user_id,
+                    "total_amount": str(order.total_amount),
+                },
+                trace_id,
+            )
+        elif event_type == "payment.failed" and order.status == "PENDING":
+            # Restore stock BEFORE marking CANCELLED so if Product Service is down,
+            # SQS retries and does not lose the stock restoration step.
+            for item in order.items:
+                change_stock(item.product_id, item.quantity)
+
+            order.status = "CANCELLED"
+            db.commit()
+
+            publish_event(
+                os.getenv("SQS_NOTIFICATIONS_URL", SQS_NOTIFICATIONS_URL),
+                "order.cancelled",
+                {
+                    "order_id": order.id,
+                    "user_id": order.user_id,
+                    "total_amount": str(order.total_amount),
+                    "reason": payload.get("reason") or "Payment failed",
+                },
+                trace_id,
+            )
+    finally:
+        db.close()
+
+
+payment_consumer = SqsConsumer(
+    queue_url=os.getenv("SQS_PAYMENT_RESULT_URL", SQS_PAYMENT_RESULT_URL),
+    handler=handle_payment_result,
+    name="order-payment-result",
+)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Run startup checks and create order tables automatically."""
+    """Run startup checks, create tables, and manage the SQS consumer lifecycle."""
     wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
-    yield
+    payment_consumer.start()
+    try:
+        yield
+    finally:
+        payment_consumer.stop()
 
 
 app = FastAPI(title="ShopSphere Order Service", lifespan=lifespan)
@@ -71,8 +172,14 @@ app.add_middleware(
 
 @app.get("/health")
 def health():
-    """Health check endpoint used to verify the service is running."""
-    return {"service": "order-service", "status": "ok"}
+    """Health check endpoint used to verify the service and consumer are running."""
+    return {
+        "service": "order-service",
+        "status": "ok",
+        "consumer_running": payment_consumer.running,
+        "processed_count": payment_consumer.processed_count,
+        "failed_count": payment_consumer.failed_count,
+    }
 
 
 def _restore_stock(reduced_items: list[tuple[int, int]]) -> None:
@@ -154,9 +261,10 @@ def create_order(
 
     try:
         publish_event(
-            event_type="order.created",
-            payload=event_payload,
-            trace_id=trace_id,
+            os.getenv("SQS_ORDER_CREATED_URL", SQS_ORDER_CREATED_URL),
+            "order.created",
+            event_payload,
+            trace_id,
         )
     except Exception:
         logger.exception(

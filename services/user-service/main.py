@@ -3,9 +3,13 @@
 """FastAPI entry point for the ShopSphere User Service."""
 
 from contextlib import asynccontextmanager
+import hmac
+import os
+from pathlib import Path
 import time
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,6 +19,7 @@ from database import Base, engine, get_db
 from models import User
 from schemas import (
     TokenResponse,
+    UserInternalResponse,
     UserLogin,
     UserPublicResponse,
     UserRegister,
@@ -26,6 +31,15 @@ from security import (
     hash_password,
     verify_password,
 )
+
+# Load root .env when running locally; inside Docker, env vars are passed directly.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
+
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
 
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
@@ -123,6 +137,31 @@ def get_me(current_user: User = Depends(get_current_user)):
 @app.get("/users/{user_id}", response_model=UserPublicResponse)
 def get_user_public(user_id: int, db: Session = Depends(get_db)):
     """Return basic public info (id, full_name) for other microservices."""
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    return user
+
+
+# For other ShopSphere microservices ONLY (e.g., Notification Service).
+# The Nginx API gateway must NEVER expose /internal routes to the public.
+@app.get("/internal/users/{user_id}", response_model=UserInternalResponse)
+def get_user_internal(
+    user_id: int,
+    x_internal_key: str | None = Header(default=None, alias="X-Internal-Key"),
+    db: Session = Depends(get_db),
+):
+    """Return id, email, and full_name to internal services with a valid X-Internal-Key."""
+    expected_key = os.getenv("INTERNAL_API_KEY", INTERNAL_API_KEY)
+    if not expected_key or not x_internal_key or not hmac.compare_digest(x_internal_key, expected_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing internal API key",
+        )
+
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(

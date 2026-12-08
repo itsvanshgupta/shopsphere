@@ -46,3 +46,13 @@ class UserPublicResponse(BaseModel):
     full_name: str
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserInternalResponse(BaseModel):
+    """Internal user info (including email) shared only with trusted services."""
+
+    id: int
+    email: EmailStr
+    full_name: str
+
+    model_config = ConfigDict(from_attributes=True)

@@ -1,23 +1,23 @@
 # ShopSphere
 
-ShopSphere is a cloud-native, microservices-based e-commerce platform designed to handle user accounts, product catalogs, order processing, payments, customer notifications, and AI-powered shopping assistance. Each domain runs as an independent service behind an Nginx API gateway in Docker Compose, using MySQL for persistence and asynchronous messaging for downstream workflows in upcoming phases.
+ShopSphere is a cloud-native, microservices-based e-commerce platform designed to handle user accounts, product catalogs, order processing, payments, customer notifications, and AI-powered shopping assistance. Each domain runs as an independent service behind an Nginx API gateway in Docker Compose, using MySQL for persistence and AWS SQS for event-driven order, payment, and notification workflows.
 
 ## Tech Stack
 
 - **API Gateway:** Nginx (`nginx:1.27-alpine`) with rate limiting, JSON access logs, and `X-Request-ID` tracing
-- **Backend Microservices:** Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2.x, httpx
-- **Databases & Containers:** MySQL 8.4, Docker, Docker Compose
-- **Auth & Security:** PyJWT, bcrypt, non-root containers, Bash secret scanning
-- **Messaging & Cloud (upcoming):** AWS SQS, Terraform (`infra/terraform/`)
+- **Backend Microservices:** Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2.x, httpx, boto3
+- **Databases & Containers:** MySQL 8.4 (`userdb`, `productdb`, `orderdb`, `paymentdb`, `notificationdb`), Docker, Docker Compose
+- **Messaging:** AWS SQS Standard Queues + Dead-Letter Queues (DLQs)
+- **Auth & Security:** PyJWT, bcrypt, `X-Internal-Key` service auth, non-root containers, Bash secret scanning
 - **CI/CD & Tooling:** GitHub Actions (`.github/workflows/`)
 
 ## Run Everything
 
-1. Copy `.env.example` to `.env` at the repository root and set real values for `DB_ROOT_PASSWORD`, `DB_PASSWORD`, and `JWT_SECRET`:
+1. Copy `.env.example` to `.env` at the repository root and fill in real values (`DB_ROOT_PASSWORD`, `DB_PASSWORD`, `JWT_SECRET`, `INTERNAL_API_KEY`, AWS keys, and the 3 SQS queue URLs):
    ```powershell
    Copy-Item .env.example .env
    ```
-2. Build and start MySQL, all three microservices, and the Nginx API Gateway:
+2. Build and start MySQL, all five microservices, and the Nginx API Gateway:
    ```powershell
    docker compose up -d --build
    ```
@@ -33,10 +33,14 @@ ShopSphere is a cloud-native, microservices-based e-commerce platform designed t
 | `GET /health` | Nginx Gateway | Returns `{"service":"gateway","status":"ok"}` |
 | `GET /api/health/user` | `user-service:8001/health` | User Service health check |
 | `GET /api/health/product` | `product-service:8002/health` | Product Service health check |
-| `GET /api/health/order` | `order-service:8003/health` | Order Service health check |
-| `/api/users/*` | `user-service:8001/users/*` | Rate limited (`5r/s`, `burst=10`) |
+| `GET /api/health/order` | `order-service:8003/health` | Order Service health + consumer counters |
+| `GET /api/health/payment` | `payment-service:8004/health` | Payment Service health + consumer counters |
+| `GET /api/health/notification` | `notification-service:8005/health` | Notification Service health + consumer counters |
+| `/api/users/*` | `user-service:8001/users/*` | Rate limited (`5r/s`, `burst=10`); `/internal/*` is NOT exposed |
 | `/api/products*` | `product-service:8002/products*` | Supports sub-paths and query strings |
 | `/api/orders*` | `order-service:8003/orders*` | Supports sub-paths and query strings |
+| `/api/payments*` | `payment-service:8004/payments*` | Supports `/by-order/{id}` and `/stats` |
+| `/api/notifications*` | `notification-service:8005/notifications*` | Supports `?order_id=` and `/stats` |
 
 ### Stopping the Stack
 
@@ -45,6 +49,69 @@ ShopSphere is a cloud-native, microservices-based e-commerce platform designed t
   docker compose down
   ```
 - **Warning:** Running `docker compose down -v` removes named volumes and **permanently deletes all MySQL database data**.
+
+## Messaging & Event Flow
+
+ShopSphere uses an asynchronous Saga-style event flow over three AWS SQS queues (each keeping the same `trace_id` from the gateway's `X-Request-ID` header):
+
+1. `order-service` (`POST /orders`) saves a `PENDING` order and publishes **`order.created`** -> `SQS_ORDER_CREATED_URL` -> `payment-service`.
+2. `payment-service` processes the payment (fails if `total_amount > PAYMENT_MAX_AMOUNT`, default `1000`) and publishes **`payment.completed`** or **`payment.failed`** -> `SQS_PAYMENT_RESULT_URL` -> `order-service`.
+3. `order-service` marks the order `PAID` (or restores stock and marks `CANCELLED`) and publishes **`order.confirmed`** or **`order.cancelled`** -> `SQS_NOTIFICATIONS_URL` -> `notification-service`.
+4. `notification-service` looks up the customer's name/email internally via `GET /internal/users/{id}`, logs the simulated email, and saves it in `notificationdb`.
+
+### Event JSON Examples
+
+**1. `order.created` (`SQS_ORDER_CREATED_URL`):**
+```json
+{
+  "event_id": "550e8400-e29b-41d4-a716-446655440000",
+  "event_type": "order.created",
+  "occurred_at": "2026-12-08T10:15:30.123456+00:00",
+  "trace_id": "a1b2c3d4e5f6",
+  "payload": {
+    "order_id": 42,
+    "user_id": 1,
+    "total_amount": "149.99",
+    "items": [
+      { "product_id": 1, "quantity": 1, "unit_price": "149.99" }
+    ]
+  }
+}
+```
+
+**2. `payment.completed` / `payment.failed` (`SQS_PAYMENT_RESULT_URL`):**
+```json
+{
+  "event_id": "7b2e8400-e29b-41d4-a716-446655440111",
+  "event_type": "payment.completed",
+  "occurred_at": "2026-12-08T10:15:31.050000+00:00",
+  "trace_id": "a1b2c3d4e5f6",
+  "payload": {
+    "order_id": 42,
+    "payment_id": 10,
+    "amount": "149.99",
+    "status": "SUCCESS",
+    "reason": null
+  }
+}
+```
+
+**3. `order.confirmed` / `order.cancelled` (`SQS_NOTIFICATIONS_URL`):**
+```json
+{
+  "event_id": "9c3f8400-e29b-41d4-a716-446655440222",
+  "event_type": "order.confirmed",
+  "occurred_at": "2026-12-08T10:15:31.500000+00:00",
+  "trace_id": "a1b2c3d4e5f6",
+  "payload": {
+    "order_id": 42,
+    "user_id": 1,
+    "total_amount": "149.99"
+  }
+}
+```
+
+> Note: AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) and queue URLs are never hardcoded; they are loaded from your root `.env` file.
 
 ## Dataset
 
@@ -59,33 +126,4 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 > Note: The CSV files are large and are **not stored in this repository** (ignored via `.gitignore`).
 
-## Messaging
-
-When `POST /orders` creates an order, the Order Service publishes an `order.created` event to an **AWS SQS** standard queue (`SQS_ORDER_CREATED_URL`). Using a queue keeps checkout fast and lets future Payment and Notification services process orders asynchronously, while failed messages after repeated retries move to a Dead-Letter Queue (`SQS_ORDER_CREATED_DLQ_URL`).
-
-Example SQS event body:
-
-```json
-{
-  "event_id": "550e8400-e29b-41d4-a716-446655440000",
-  "event_type": "order.created",
-  "occurred_at": "2026-12-08T10:15:30.123456+00:00",
-  "trace_id": "a1b2c3d4e5f6",
-  "payload": {
-    "order_id": 42,
-    "user_id": 1,
-    "total_amount": "149.99",
-    "items": [
-      {
-        "product_id": 1,
-        "quantity": 1,
-        "unit_price": "149.99"
-      }
-    ]
-  }
-}
-```
-
-> Note: AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) and queue URLs are never hardcoded; they are loaded from your root `.env` file.
-
-Status: Day 5 complete
+Status: Day 6 complete

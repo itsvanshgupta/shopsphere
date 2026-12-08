@@ -1,4 +1,4 @@
-"""AWS SQS event publisher for the ShopSphere Order Service."""
+"""Reusable AWS SQS event publisher for ShopSphere microservices."""
 
 from datetime import datetime, timezone
 import json
@@ -18,7 +18,6 @@ if len(_resolved_path.parents) > 2:
         load_dotenv(dotenv_path=ENV_PATH)
 
 AWS_REGION = os.getenv("AWS_REGION", "")
-SQS_ORDER_CREATED_URL = os.getenv("SQS_ORDER_CREATED_URL", "")
 
 # Configure automatic retries (up to 3 attempts) and short network timeouts.
 _SQS_CONFIG = Config(
@@ -36,16 +35,15 @@ _sqs_client = boto3.client(
 )
 
 
-def publish_event(event_type: str, payload: dict, trace_id: str) -> dict:
-    """Publish a JSON event to the SQS queue and return SQS response metadata.
+def publish_event(queue_url: str, event_type: str, payload: dict, trace_id: str) -> dict:
+    """Publish a JSON event to the given SQS queue URL and return SQS metadata.
 
     Note: SQS standard queues guarantee at-least-once delivery, so a message
     may occasionally arrive twice. Downstream consumers must handle duplicates
     safely (idempotency) using the unique event_id field.
     """
-    queue_url = os.getenv("SQS_ORDER_CREATED_URL", SQS_ORDER_CREATED_URL)
     if not queue_url:
-        raise RuntimeError("SQS_ORDER_CREATED_URL is not configured")
+        raise RuntimeError("SQS queue URL is not configured")
 
     event = {
         "event_id": str(uuid.uuid4()),

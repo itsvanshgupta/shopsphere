@@ -1,10 +1,248 @@
-# Run: uvicorn main:app --reload --port 8004
+# Run: python -m uvicorn main:app --reload --port 8004
 
-from fastapi import FastAPI
+"""FastAPI entry point for the ShopSphere Payment Service."""
 
-app = FastAPI(title="payment-service")
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from decimal import Decimal
+import logging
+import os
+from pathlib import Path
+import time
+import uuid
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import case, func, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from consumer import SqsConsumer
+from database import Base, SessionLocal, engine, get_db
+from models import Payment
+from schemas import PaymentResponse, PaymentStatsResponse
+from security import get_current_user_id
+from sqs_publisher import publish_event
+
+# Load root .env when running locally; inside Docker, env vars are passed directly.
+_resolved_path = Path(__file__).resolve()
+if len(_resolved_path.parents) > 2:
+    ENV_PATH = _resolved_path.parents[2] / ".env"
+    if ENV_PATH.is_file():
+        load_dotenv(dotenv_path=ENV_PATH)
+
+SQS_ORDER_CREATED_URL = os.getenv("SQS_ORDER_CREATED_URL", "")
+SQS_PAYMENT_RESULT_URL = os.getenv("SQS_PAYMENT_RESULT_URL", "")
+PAYMENT_MAX_AMOUNT = os.getenv("PAYMENT_MAX_AMOUNT", "1000")
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("payment-service")
+
+
+def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
+    """Try connecting to MySQL up to max_retries times before failing."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            return
+        except SQLAlchemyError as exc:
+            if attempt == max_retries:
+                raise RuntimeError(
+                    f"Could not connect to MySQL after {max_retries} attempts"
+                ) from exc
+            print(
+                f"MySQL not ready (attempt {attempt}/{max_retries}). "
+                f"Retrying in {delay_seconds}s..."
+            )
+            time.sleep(delay_seconds)
+
+
+def _parse_occurred_at(raw_value: str | None) -> datetime:
+    """Parse an ISO timestamp string into naive UTC datetime."""
+    if not raw_value:
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+    dt = datetime.fromisoformat(raw_value)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _publish_payment_result(payment: Payment, trace_id: str) -> None:
+    """Publish payment.completed or payment.failed to SQS_PAYMENT_RESULT_URL."""
+    result_event_type = (
+        "payment.completed" if payment.status == "SUCCESS" else "payment.failed"
+    )
+    publish_event(
+        os.getenv("SQS_PAYMENT_RESULT_URL", SQS_PAYMENT_RESULT_URL),
+        result_event_type,
+        {
+            "order_id": payment.order_id,
+            "payment_id": payment.id,
+            "amount": str(payment.amount),
+            "status": payment.status,
+            "reason": payment.reason,
+        },
+        trace_id,
+    )
+
+
+def handle_order_created(event: dict) -> None:
+    """Process an order.created event, save payment idempotently, and publish result."""
+    if event.get("event_type") != "order.created":
+        logger.info("Ignoring unrelated event_type=%s", event.get("event_type"))
+        return
+
+    payload = event.get("payload", {})
+    trace_id = event.get("trace_id") or str(uuid.uuid4())
+    order_id = int(payload["order_id"])
+    amount = Decimal(str(payload["total_amount"]))
+    event_occurred_at = _parse_occurred_at(event.get("occurred_at"))
+
+    db = SessionLocal()
+    try:
+        # Idempotency check: if we already processed this order_id, never charge twice.
+        # Re-publish the stored result so a crash between saving and publishing self-heals.
+        existing = db.query(Payment).filter(Payment.order_id == order_id).first()
+        if existing:
+            logger.info(
+                "Payment already exists for order_id=%s; re-publishing result (trace_id=%s)",
+                order_id,
+                trace_id,
+            )
+            _publish_payment_result(existing, trace_id)
+            return
+
+        # Fake payment gateway: in production, a real gateway like Razorpay or Stripe would go here.
+        max_amount = Decimal(os.getenv("PAYMENT_MAX_AMOUNT", PAYMENT_MAX_AMOUNT))
+        if amount > max_amount:
+            payment_status = "FAILED"
+            reason = "Amount exceeds limit"
+        else:
+            payment_status = "SUCCESS"
+            reason = None
+
+        payment = Payment(
+            order_id=order_id,
+            amount=amount,
+            status=payment_status,
+            reason=reason,
+            provider_ref=str(uuid.uuid4()),
+            event_occurred_at=event_occurred_at,
+        )
+        db.add(payment)
+        db.commit()
+        db.refresh(payment)
+
+        _publish_payment_result(payment, trace_id)
+        logger.info(
+            "Processed payment_id=%s for order_id=%s status=%s (trace_id=%s)",
+            payment.id,
+            order_id,
+            payment.status,
+            trace_id,
+        )
+    finally:
+        db.close()
+
+
+order_consumer = SqsConsumer(
+    queue_url=os.getenv("SQS_ORDER_CREATED_URL", SQS_ORDER_CREATED_URL),
+    handler=handle_order_created,
+    name="payment-order-created",
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run startup checks, create tables, and manage the SQS consumer lifecycle."""
+    wait_for_database(max_retries=5, delay_seconds=3)
+    Base.metadata.create_all(bind=engine)
+    order_consumer.start()
+    try:
+        yield
+    finally:
+        order_consumer.stop()
+
+
+app = FastAPI(title="ShopSphere Payment Service", lifespan=lifespan)
+
+# Development only: allow all origins so frontend/local tools can call this API easily.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
 def health():
-    return {"service": "payment-service", "status": "ok"}
+    """Health check endpoint showing service and SQS consumer status."""
+    return {
+        "service": "payment-service",
+        "status": "ok",
+        "consumer_running": order_consumer.running,
+        "processed_count": order_consumer.processed_count,
+        "failed_count": order_consumer.failed_count,
+    }
+
+
+# Important: /payments/stats must be defined BEFORE /payments/by-order/{order_id}
+# (kept in clean order so static paths always match first).
+@app.get("/payments/stats", response_model=PaymentStatsResponse)
+def get_payment_stats(db: Session = Depends(get_db)):
+    """Return total payments, success/failure counts, revenue, and average processing time."""
+    total = db.query(func.count(Payment.id)).scalar() or 0
+    success_count = (
+        db.query(func.sum(case((Payment.status == "SUCCESS", 1), else_=0))).scalar() or 0
+    )
+    failed_count = (
+        db.query(func.sum(case((Payment.status == "FAILED", 1), else_=0))).scalar() or 0
+    )
+    total_amount_success = (
+        db.query(
+            func.coalesce(
+                func.sum(case((Payment.status == "SUCCESS", Payment.amount), else_=0)),
+                0,
+            )
+        ).scalar()
+        or 0
+    )
+
+    avg_micros = db.query(
+        func.avg(
+            func.timestampdiff(
+                text("MICROSECOND"),
+                Payment.event_occurred_at,
+                Payment.created_at,
+            )
+        )
+    ).scalar()
+    avg_processing_seconds = round(float(avg_micros) / 1_000_000.0, 3) if avg_micros is not None else 0.0
+
+    return PaymentStatsResponse(
+        total=int(total),
+        success_count=int(success_count),
+        failed_count=int(failed_count),
+        total_amount_success=float(total_amount_success),
+        avg_processing_seconds=avg_processing_seconds,
+    )
+
+
+@app.get("/payments/by-order/{order_id}", response_model=PaymentResponse)
+def get_payment_by_order(
+    order_id: int,
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Fetch the payment record for a given order ID (requires JWT)."""
+    payment = db.query(Payment).filter(Payment.order_id == order_id).first()
+    if not payment:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Payment not found for this order",
+        )
+    return payment
