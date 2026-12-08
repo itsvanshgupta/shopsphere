@@ -4,9 +4,11 @@
 
 from contextlib import asynccontextmanager
 from decimal import Decimal
+import logging
 import time
+import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,6 +25,9 @@ from schemas import (
     OrderStatsResponse,
 )
 from security import get_current_user_id
+from sqs_publisher import publish_event
+
+logger = logging.getLogger("order-service")
 
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
@@ -87,10 +92,12 @@ def _restore_stock(reduced_items: list[tuple[int, int]]) -> None:
 )
 def create_order(
     payload: OrderCreate,
+    x_request_id: str | None = Header(default=None, alias="X-Request-ID"),
     user_id: int = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    """Create a new order after verifying prices and reserving stock via Product Service."""
+    """Create a new order, reserve stock, and publish an order.created event to SQS."""
+    trace_id = x_request_id or str(uuid.uuid4())
     reduced_items: list[tuple[int, int]] = []
     order_items_to_save: list[OrderItem] = []
     total_amount = Decimal("0.00")
@@ -124,11 +131,48 @@ def create_order(
         db.add(order)
         db.commit()
         db.refresh(order)
-        return order
     except Exception:
         db.rollback()
         _restore_stock(reduced_items)
         raise
+
+    # Publish the order.created event after saving the order.
+    # If SQS fails after retries, cancel the order, restore stock, and return 503.
+    event_payload = {
+        "order_id": order.id,
+        "user_id": order.user_id,
+        "total_amount": str(order.total_amount),
+        "items": [
+            {
+                "product_id": item.product_id,
+                "quantity": item.quantity,
+                "unit_price": str(item.unit_price),
+            }
+            for item in order.items
+        ],
+    }
+
+    try:
+        publish_event(
+            event_type="order.created",
+            payload=event_payload,
+            trace_id=trace_id,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to publish order.created event to SQS (order_id=%s, trace_id=%s)",
+            order.id,
+            trace_id,
+        )
+        order.status = "CANCELLED"
+        db.commit()
+        _restore_stock(reduced_items)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Order could not be queued, please try again",
+        )
+
+    return order
 
 
 @app.get("/orders", response_model=OrderListResponse)

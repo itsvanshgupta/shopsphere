@@ -5,7 +5,7 @@ Creates and tracks customer orders, verifies product prices and stock via the Pr
 ## Endpoints
 
 - `GET /health` — Returns service health status (`{"service": "order-service", "status": "ok"}`).
-- `POST /orders` — Creates a new order (requires JWT). Looks up real prices from Product Service, reduces stock, and rolls back stock if any item fails.
+- `POST /orders` — Creates a new order (requires JWT). Looks up real prices from Product Service, reduces stock, saves the order, and publishes an `order.created` event to AWS SQS (cancels the order and restores stock with `503` if SQS fails).
 - `GET /orders` — Lists the logged-in user's orders, newest first, with `page` and `page_size` (max 50).
 - `GET /orders/stats` — Public summary returning `total_orders`, `total_revenue`, `orders_by_status`, and `orders_per_month`.
 - `GET /orders/{id}` — Returns one order with its line items (`403` if owned by another user; imported Olist orders are readable by any logged-in user).

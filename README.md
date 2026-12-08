@@ -59,4 +59,33 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 > Note: The CSV files are large and are **not stored in this repository** (ignored via `.gitignore`).
 
-Status: Day 4 complete
+## Messaging
+
+When `POST /orders` creates an order, the Order Service publishes an `order.created` event to an **AWS SQS** standard queue (`SQS_ORDER_CREATED_URL`). Using a queue keeps checkout fast and lets future Payment and Notification services process orders asynchronously, while failed messages after repeated retries move to a Dead-Letter Queue (`SQS_ORDER_CREATED_DLQ_URL`).
+
+Example SQS event body:
+
+```json
+{
+  "event_id": "550e8400-e29b-41d4-a716-446655440000",
+  "event_type": "order.created",
+  "occurred_at": "2026-12-08T10:15:30.123456+00:00",
+  "trace_id": "a1b2c3d4e5f6",
+  "payload": {
+    "order_id": 42,
+    "user_id": 1,
+    "total_amount": "149.99",
+    "items": [
+      {
+        "product_id": 1,
+        "quantity": 1,
+        "unit_price": "149.99"
+      }
+    ]
+  }
+}
+```
+
+> Note: AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) and queue URLs are never hardcoded; they are loaded from your root `.env` file.
+
+Status: Day 5 complete
