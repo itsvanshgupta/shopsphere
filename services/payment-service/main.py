@@ -8,6 +8,7 @@ from decimal import Decimal
 import logging
 import os
 from pathlib import Path
+import random
 import time
 import uuid
 
@@ -35,9 +36,16 @@ if len(_resolved_path.parents) > 2:
 SQS_ORDER_CREATED_URL = os.getenv("SQS_ORDER_CREATED_URL", "")
 SQS_PAYMENT_RESULT_URL = os.getenv("SQS_PAYMENT_RESULT_URL", "")
 PAYMENT_MAX_AMOUNT = os.getenv("PAYMENT_MAX_AMOUNT", "1000")
+# Chaos testing switch: simulate random payment gateway failures when > 0.
+# Must stay 0 in normal use.
+PAYMENT_FLAKY_RATE = os.getenv("PAYMENT_FLAKY_RATE", "0")
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("payment-service")
+
+
+class TransientPaymentError(Exception):
+    """Simulated temporary payment gateway failure used for chaos/DLQ testing."""
 
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
@@ -99,6 +107,18 @@ def handle_order_created(event: dict) -> None:
     order_id = int(payload["order_id"])
     amount = Decimal(str(payload["total_amount"]))
     event_occurred_at = _parse_occurred_at(event.get("occurred_at"))
+
+    # Chaos testing switch: must stay 0 in normal use.
+    flaky_rate = float(os.getenv("PAYMENT_FLAKY_RATE", PAYMENT_FLAKY_RATE))
+    if flaky_rate > 0 and random.random() < flaky_rate:
+        logger.error(
+            "SIMULATED FAILURE: simulated gateway timeout for order_id=%s "
+            "(trace_id=%s, flaky_rate=%s)",
+            order_id,
+            trace_id,
+            flaky_rate,
+        )
+        raise TransientPaymentError("simulated gateway timeout")
 
     db = SessionLocal()
     try:
@@ -180,13 +200,14 @@ app.add_middleware(
 
 @app.get("/health")
 def health():
-    """Health check endpoint showing service and SQS consumer status."""
+    """Health check endpoint showing service, SQS consumer, and flaky switch status."""
     return {
         "service": "payment-service",
         "status": "ok",
         "consumer_running": order_consumer.running,
         "processed_count": order_consumer.processed_count,
         "failed_count": order_consumer.failed_count,
+        "flaky_rate": float(os.getenv("PAYMENT_FLAKY_RATE", PAYMENT_FLAKY_RATE)),
     }
 
 

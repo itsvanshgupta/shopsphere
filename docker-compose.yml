@@ -93,6 +93,8 @@ services:
       SQS_ORDER_CREATED_URL: ${SQS_ORDER_CREATED_URL}
       SQS_PAYMENT_RESULT_URL: ${SQS_PAYMENT_RESULT_URL}
       SQS_NOTIFICATIONS_URL: ${SQS_NOTIFICATIONS_URL}
+      CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
+      CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
       interval: 10s
@@ -122,6 +124,7 @@ services:
       SQS_ORDER_CREATED_URL: ${SQS_ORDER_CREATED_URL}
       SQS_PAYMENT_RESULT_URL: ${SQS_PAYMENT_RESULT_URL}
       PAYMENT_MAX_AMOUNT: ${PAYMENT_MAX_AMOUNT}
+      PAYMENT_FLAKY_RATE: ${PAYMENT_FLAKY_RATE:-0}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
       interval: 10s
@@ -151,6 +154,8 @@ services:
       SQS_NOTIFICATIONS_URL: ${SQS_NOTIFICATIONS_URL}
       USER_SERVICE_URL: http://user-service:8001
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
+      CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
       interval: 10s

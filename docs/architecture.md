@@ -41,3 +41,14 @@ flowchart LR
 4. The Order Service consumes the payment result, marks the order `PAID` (publishing `order.confirmed`) or restores stock and marks it `CANCELLED` (publishing `order.cancelled`) to `SQS_NOTIFICATIONS_URL`.
 5. The Notification Service consumes notification events idempotently (keyed by `event_id`), fetches user contact info over the internal network with `X-Internal-Key`, and logs/records the email.
 6. Every SQS queue is backed by a Dead-Letter Queue (DLQ) so messages that fail repeatedly are preserved for inspection while keeping the original `trace_id` end-to-end.
+
+## Circuit Breaker State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> CLOSED
+    CLOSED --> OPEN: consecutive dependency failures >= threshold
+    OPEN --> HALF_OPEN: recovery_seconds elapsed
+    HALF_OPEN --> CLOSED: trial call succeeds
+    HALF_OPEN --> OPEN: trial call fails
+```

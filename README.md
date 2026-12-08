@@ -113,6 +113,17 @@ ShopSphere uses an asynchronous Saga-style event flow over three AWS SQS queues 
 
 > Note: AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) and queue URLs are never hardcoded; they are loaded from your root `.env` file.
 
+## Resilience
+
+| Pattern | Where Used | Problem It Solves |
+| --- | --- | --- |
+| Timeouts | Nginx gateway (`3s`/`15s`), `httpx` clients (`3s`), `boto3` SQS (`3s`/`5s`/`25s`) | Prevents slow or hung downstream dependencies from tying up worker threads forever |
+| Retry with backoff and jitter | `retry_with_backoff` (`order-service` -> `product-service`, `notification-service` -> `user-service`) and `SqsConsumer` (`4s`, `8s`, `16s`... up to `60s`) | Recovers from brief glitches while random jitter stops many clients from retrying at the exact same moment |
+| Circuit breaker | `CircuitBreaker` (`CLOSED` / `OPEN` / `HALF_OPEN`) in `order-service` and `notification-service` | Fails fast when a dependency is down instead of piling up slow timeouts, while testing recovery safely |
+| Dead-letter queue and redrive | AWS SQS DLQs (`*-dlq`) paired with `SqsConsumer` (no delete on failure) | Preserves poison/repeatedly failing messages for inspection and later redrive instead of losing orders |
+| Idempotency | `Payment` (`UNIQUE order_id`), `Notification` (`UNIQUE event_id`), `Order` status checks | Safely ignores duplicate deliveries from SQS standard queues (`at-least-once` delivery) without double-charging |
+| Fallback | `notification-service` (`"Customer"` / `"unknown"` when `user-service` fails or circuit is open) | Keeps email logging and order notifications flowing gracefully even if User Service is temporarily unreachable |
+
 ## Dataset
 
 ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle to populate realistic products, customers, and historical orders (~100k orders).
@@ -126,4 +137,4 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 > Note: The CSV files are large and are **not stored in this repository** (ignored via `.gitignore`).
 
-Status: Day 6 complete
+Status: Day 7 complete

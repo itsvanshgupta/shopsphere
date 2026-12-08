@@ -11,8 +11,9 @@ import time
 import uuid
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
@@ -20,7 +21,12 @@ from sqlalchemy.orm import Session, selectinload
 from consumer import SqsConsumer
 from database import Base, SessionLocal, engine, get_db
 from models import Order, OrderItem
-from product_client import change_stock, get_product
+from product_client import (
+    ProductServiceUnavailableError,
+    change_stock,
+    get_product,
+    product_circuit,
+)
 from schemas import (
     MonthlyOrderStat,
     OrderCreate,
@@ -170,15 +176,34 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(ProductServiceUnavailableError)
+def product_unavailable_handler(
+    request: Request, exc: ProductServiceUnavailableError
+) -> JSONResponse:
+    """Return fast 503 with Retry-After when Product Service is down or circuit is OPEN."""
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={
+            "error": "Product service unavailable, please try again",
+            "retry_after_seconds": exc.retry_after_seconds,
+        },
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
+
+
 @app.get("/health")
 def health():
-    """Health check endpoint used to verify the service and consumer are running."""
+    """Health check endpoint used to verify the service, consumer, and circuit state."""
     return {
         "service": "order-service",
         "status": "ok",
         "consumer_running": payment_consumer.running,
         "processed_count": payment_consumer.processed_count,
         "failed_count": payment_consumer.failed_count,
+        "product_circuit": {
+            "state": product_circuit.state,
+            "seconds_until_retry": product_circuit.seconds_until_retry,
+        },
     }
 
 
@@ -187,7 +212,7 @@ def _restore_stock(reduced_items: list[tuple[int, int]]) -> None:
     for product_id, quantity in reversed(reduced_items):
         try:
             change_stock(product_id, quantity)
-        except HTTPException:
+        except (HTTPException, ProductServiceUnavailableError):
             # Keep trying to restore remaining items even if one rollback call fails.
             pass
 

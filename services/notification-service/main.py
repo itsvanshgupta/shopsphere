@@ -19,6 +19,12 @@ from sqlalchemy.orm import Session
 from consumer import SqsConsumer
 from database import Base, SessionLocal, engine, get_db
 from models import Notification
+from resilience import (
+    CircuitBreaker,
+    CircuitOpenError,
+    UpstreamServiceError,
+    retry_with_backoff,
+)
 from schemas import NotificationResponse, NotificationStatsResponse
 from security import get_current_user_id
 
@@ -35,6 +41,9 @@ INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("notification-service")
+
+# Circuit breaker protecting internal calls to User Service.
+user_circuit = CircuitBreaker(name="user-service")
 
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
@@ -57,7 +66,7 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
 
 
 def _lookup_user_contact(user_id: int | None) -> tuple[str, str]:
-    """Fetch customer name and email from User Service, falling back safely."""
+    """Fetch customer name and email from User Service with circuit breaker + 1 retry."""
     if user_id is None:
         return "Customer", "unknown"
 
@@ -65,7 +74,7 @@ def _lookup_user_contact(user_id: int | None) -> tuple[str, str]:
     internal_key = os.getenv("INTERNAL_API_KEY", INTERNAL_API_KEY)
     url = f"{base_url}/internal/users/{user_id}"
 
-    try:
+    def _fetch() -> tuple[str, str]:
         response = httpx.get(
             url,
             headers={"X-Internal-Key": internal_key},
@@ -76,19 +85,33 @@ def _lookup_user_contact(user_id: int | None) -> tuple[str, str]:
             name = data.get("full_name") or "Customer"
             email = data.get("email") or "unknown"
             return name, email
+        if response.status_code >= 500:
+            raise UpstreamServiceError(
+                response.status_code, "User Service returned 5xx"
+            )
         logger.warning(
             "User Service returned %s for user_id=%s; using fallback contact",
             response.status_code,
             user_id,
         )
-    except httpx.RequestError as exc:
+        return "Customer", "unknown"
+
+    try:
+        # attempts=2 means 1 initial try + 1 retry.
+        return user_circuit.call(
+            lambda: retry_with_backoff(
+                _fetch,
+                attempts=2,
+                retry_on=(httpx.RequestError, UpstreamServiceError),
+            )
+        )
+    except (CircuitOpenError, httpx.RequestError, UpstreamServiceError) as exc:
         logger.warning(
-            "Could not reach User Service for user_id=%s (%s); using fallback contact",
+            "Fallback contact used for user_id=%s (%s)",
             user_id,
             exc,
         )
-
-    return "Customer", "unknown"
+        return "Customer", "unknown"
 
 
 def handle_notification_event(event: dict) -> None:
@@ -194,13 +217,17 @@ app.add_middleware(
 
 @app.get("/health")
 def health():
-    """Health check endpoint showing service and SQS consumer status."""
+    """Health check endpoint showing service, SQS consumer, and circuit breaker status."""
     return {
         "service": "notification-service",
         "status": "ok",
         "consumer_running": notification_consumer.running,
         "processed_count": notification_consumer.processed_count,
         "failed_count": notification_consumer.failed_count,
+        "user_circuit": {
+            "state": user_circuit.state,
+            "seconds_until_retry": user_circuit.seconds_until_retry,
+        },
     }
 
 

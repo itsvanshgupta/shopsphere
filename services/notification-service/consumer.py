@@ -133,3 +133,31 @@ class SqsConsumer:
                 trace_id,
                 receive_count,
             )
+
+            # Set exponential backoff visibility timeout: 4s, 8s, 16s... capped at 60s.
+            try:
+                count_int = max(1, int(receive_count))
+            except (TypeError, ValueError):
+                count_int = 1
+            delay = min((2 ** count_int) * 2, 60)
+
+            try:
+                self._sqs.change_message_visibility(
+                    QueueUrl=self.queue_url,
+                    ReceiptHandle=msg["ReceiptHandle"],
+                    VisibilityTimeout=delay,
+                )
+                self.logger.info(
+                    "Consumer '%s' set visibility timeout to %ss for retry "
+                    "(event_id=%s, receive_count=%s)",
+                    self.name,
+                    delay,
+                    event_id,
+                    count_int,
+                )
+            except Exception:
+                self.logger.exception(
+                    "Consumer '%s' failed to update visibility timeout (event_id=%s)",
+                    self.name,
+                    event_id,
+                )
