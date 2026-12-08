@@ -177,13 +177,16 @@ order_consumer = SqsConsumer(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup checks, create tables, and manage the SQS consumer lifecycle."""
-    wait_for_database(max_retries=5, delay_seconds=3)
+    if os.getenv("TESTING") != "1":
+        wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
-    order_consumer.start()
+    if os.getenv("TESTING") != "1":
+        order_consumer.start()
     try:
         yield
     finally:
-        order_consumer.stop()
+        if os.getenv("TESTING") != "1":
+            order_consumer.stop()
 
 
 app = FastAPI(title="ShopSphere Payment Service", lifespan=lifespan)
@@ -233,16 +236,32 @@ def get_payment_stats(db: Session = Depends(get_db)):
         or 0
     )
 
-    avg_micros = db.query(
-        func.avg(
-            func.timestampdiff(
-                text("MICROSECOND"),
-                Payment.event_occurred_at,
-                Payment.created_at,
+    if engine.dialect.name == "sqlite":
+        timestamps = db.query(Payment.event_occurred_at, Payment.created_at).all()
+        avg_processing_seconds = (
+            round(
+                sum((created - occurred).total_seconds() for occurred, created in timestamps)
+                / len(timestamps),
+                3,
             )
+            if timestamps
+            else 0.0
         )
-    ).scalar()
-    avg_processing_seconds = round(float(avg_micros) / 1_000_000.0, 3) if avg_micros is not None else 0.0
+    else:
+        avg_micros = db.query(
+            func.avg(
+                func.timestampdiff(
+                    text("MICROSECOND"),
+                    Payment.event_occurred_at,
+                    Payment.created_at,
+                )
+            )
+        ).scalar()
+        avg_processing_seconds = (
+            round(float(avg_micros) / 1_000_000.0, 3)
+            if avg_micros is not None
+            else 0.0
+        )
 
     return PaymentStatsResponse(
         total=int(total),

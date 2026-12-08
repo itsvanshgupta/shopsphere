@@ -194,13 +194,16 @@ notification_consumer = SqsConsumer(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup checks, create tables, and manage the SQS consumer lifecycle."""
-    wait_for_database(max_retries=5, delay_seconds=3)
+    if os.getenv("TESTING") != "1":
+        wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
-    notification_consumer.start()
+    if os.getenv("TESTING") != "1":
+        notification_consumer.start()
     try:
         yield
     finally:
-        notification_consumer.stop()
+        if os.getenv("TESTING") != "1":
+            notification_consumer.stop()
 
 
 app = FastAPI(title="ShopSphere Notification Service", lifespan=lifespan)

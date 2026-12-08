@@ -64,7 +64,8 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup checks and create database tables automatically."""
-    wait_for_database(max_retries=5, delay_seconds=3)
+    if os.getenv("TESTING") != "1":
+        wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
     yield
 

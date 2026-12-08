@@ -3,6 +3,7 @@
 """FastAPI entry point for the ShopSphere Product Service."""
 
 from contextlib import asynccontextmanager
+import os
 import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -59,16 +60,18 @@ def ensure_external_id_column() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup checks, create tables, and seed initial sample products."""
-    wait_for_database(max_retries=5, delay_seconds=3)
+    if os.getenv("TESTING") != "1":
+        wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
     ensure_external_id_column()
 
-    # Seed sample products once when the products table is empty.
-    db = SessionLocal()
-    try:
-        seed_products(db)
-    finally:
-        db.close()
+    # Seed sample products once when the products table is empty (skipped during tests).
+    if os.getenv("TESTING") != "1":
+        db = SessionLocal()
+        try:
+            seed_products(db)
+        finally:
+            db.close()
 
     yield
 

@@ -1,0 +1,514 @@
+{
+  "info": {
+    "name": "ShopSphere End-to-End",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "End-to-end API tests through the ShopSphere Nginx API Gateway."
+  },
+  "variable": [
+    { "key": "testEmail", "value": "" },
+    { "key": "testPassword", "value": "TestPass123!" },
+    { "key": "authToken", "value": "" },
+    { "key": "productId", "value": "" },
+    { "key": "orderId", "value": "" },
+    { "key": "pollAttempt", "value": "0" }
+  ],
+  "item": [
+    {
+      "name": "Gateway Health",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const base = pm.environment.get('baseUrl') || 'http://localhost:8080/api';",
+              "pm.variables.set('gatewayRoot', base.replace(/\\/api\\/?$/, ''));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Gateway is ok', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.service).to.eql('gateway');",
+              "  pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{gatewayRoot}}/health"
+      }
+    },
+    {
+      "name": "User Service Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('User service ok', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.service).to.eql('user-service');",
+              "  pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health/user"
+      }
+    },
+    {
+      "name": "Product Service Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Product service ok', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.service).to.eql('product-service');",
+              "  pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health/product"
+      }
+    },
+    {
+      "name": "Order Service Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Order service ok', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.service).to.eql('order-service');",
+              "  pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health/order"
+      }
+    },
+    {
+      "name": "Payment Service Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Payment service ok', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.service).to.eql('payment-service');",
+              "  pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health/payment"
+      }
+    },
+    {
+      "name": "Notification Service Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Notification service ok', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.service).to.eql('notification-service');",
+              "  pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health/notification"
+      }
+    },
+    {
+      "name": "Register User",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const uniqueEmail = `e2e_${Date.now()}_${Math.floor(Math.random() * 10000)}@example.com`;",
+              "pm.collectionVariables.set('testEmail', uniqueEmail);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('User created without password field', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.id).to.be.a('number');",
+              "  pm.expect(body.email).to.eql(pm.collectionVariables.get('testEmail'));",
+              "  pm.expect(body).to.not.have.property('password');",
+              "  pm.expect(body).to.not.have.property('hashed_password');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"full_name\": \"E2E Tester\",\n  \"password\": \"{{testPassword}}\"\n}"
+        },
+        "url": "{{baseUrl}}/users/register"
+      }
+    },
+    {
+      "name": "Login User",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Access token returned and saved', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.token_type).to.eql('bearer');",
+              "  pm.expect(body.access_token).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('authToken', body.access_token);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}"
+        },
+        "url": "{{baseUrl}}/users/login"
+      }
+    },
+    {
+      "name": "Get Current User (/users/me)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Profile matches logged-in user', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.email).to.eql(pm.collectionVariables.get('testEmail'));",
+              "  pm.expect(body.full_name).to.eql('E2E Tester');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{authToken}}" }],
+        "url": "{{baseUrl}}/users/me"
+      }
+    },
+    {
+      "name": "List Products",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Products returned and one with stock >= 5 saved', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.items).to.be.an('array').and.not.empty;",
+              "  const chosen = body.items.find(p => p.stock >= 5 && p.price <= 500) || body.items.find(p => p.stock >= 5);",
+              "  pm.expect(chosen).to.not.be.undefined;",
+              "  pm.collectionVariables.set('productId', chosen.id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/products?page=1&page_size=20"
+      }
+    },
+    {
+      "name": "Filter Products",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Filtered products match price range', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.items).to.be.an('array');",
+              "  body.items.forEach(p => {",
+              "    pm.expect(p.price).to.be.at.least(10);",
+              "    pm.expect(p.price).to.be.at.most(500);",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/products?min_price=10&max_price=500&page=1&page_size=10"
+      }
+    },
+    {
+      "name": "Create Order",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Order created as PENDING and ID saved', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.id).to.be.a('number');",
+              "  pm.expect(body.status).to.eql('PENDING');",
+              "  pm.collectionVariables.set('orderId', body.id);",
+              "  pm.collectionVariables.set('pollAttempt', '0');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{authToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"items\": [\n    { \"product_id\": {{productId}}, \"quantity\": 1 }\n  ]\n}"
+        },
+        "url": "{{baseUrl}}/orders"
+      }
+    },
+    {
+      "name": "Poll Order Until PAID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "const body = pm.response.json();",
+              "const attempt = parseInt(pm.collectionVariables.get('pollAttempt') || '0', 10);",
+              "if (body.status !== 'PAID' && attempt < 10) {",
+              "  pm.collectionVariables.set('pollAttempt', String(attempt + 1));",
+              "  setTimeout(function() {}, 1500);",
+              "  postman.setNextRequest('Poll Order Until PAID');",
+              "} else {",
+              "  pm.collectionVariables.set('pollAttempt', '0');",
+              "  pm.test('Order status became PAID', () => pm.expect(body.status).to.eql('PAID'));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{authToken}}" }],
+        "url": "{{baseUrl}}/orders/{{orderId}}"
+      }
+    },
+    {
+      "name": "Get Payment by Order ID",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Payment status is SUCCESS', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.order_id).to.eql(Number(pm.collectionVariables.get('orderId')));",
+              "  pm.expect(body.status).to.eql('SUCCESS');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{authToken}}" }],
+        "url": "{{baseUrl}}/payments/by-order/{{orderId}}"
+      }
+    },
+    {
+      "name": "Get Notification for Order",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Confirmed notification recorded', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body).to.be.an('array').and.not.empty;",
+              "  pm.expect(body[0].body.toLowerCase()).to.include('confirmed');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{authToken}}" }],
+        "url": "{{baseUrl}}/notifications?order_id={{orderId}}"
+      }
+    },
+    {
+      "name": "Get Orders Stats",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Orders stats have expected fields', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.total_orders).to.be.at.least(1);",
+              "  pm.expect(body).to.have.property('total_revenue');",
+              "  pm.expect(body).to.have.property('orders_by_status');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/orders/stats"
+      }
+    },
+    {
+      "name": "Create Order Without Token (401)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Error detail present', () => pm.expect(pm.response.json()).to.have.property('detail'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"items\": [\n    { \"product_id\": {{productId}}, \"quantity\": 1 }\n  ]\n}"
+        },
+        "url": "{{baseUrl}}/orders"
+      }
+    },
+    {
+      "name": "Create Order Huge Quantity (409)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+              "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+              "pm.test('Insufficient stock detail present', () => {",
+              "  pm.expect(pm.response.json().detail.toLowerCase()).to.include('stock');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{authToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"items\": [\n    { \"product_id\": {{productId}}, \"quantity\": 999999 }\n  ]\n}"
+        },
+        "url": "{{baseUrl}}/orders"
+      }
+    }
+  ]
+}

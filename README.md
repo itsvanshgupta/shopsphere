@@ -124,6 +124,33 @@ ShopSphere uses an asynchronous Saga-style event flow over three AWS SQS queues 
 | Idempotency | `Payment` (`UNIQUE order_id`), `Notification` (`UNIQUE event_id`), `Order` status checks | Safely ignores duplicate deliveries from SQS standard queues (`at-least-once` delivery) without double-charging |
 | Fallback | `notification-service` (`"Customer"` / `"unknown"` when `user-service` fails or circuit is open) | Keeps email logging and order notifications flowing gracefully even if User Service is temporarily unreachable |
 
+## Testing
+
+### Unit & Behavioral Tests (`pytest` in Docker)
+
+Each microservice has isolated `pytest` suites using an in-memory SQLite database (`TESTING=1`) and mocked external dependencies (`httpx` / SQS). Run all five suites inside `python:3.12-slim`:
+
+```powershell
+.\scripts\run_tests.ps1
+```
+
+| Service | Tests | Coverage |
+| --- | --- | --- |
+| `user-service` | 11 | 83.7% |
+| `product-service` | 8 | 82.1% |
+| `order-service` | 18 | 75.1% |
+| `payment-service` | 5 | 70.3% |
+| `notification-service` | 4 | 63.0% |
+| **TOTAL** | **46** | **72.8%** |
+
+### End-to-End API Tests (Postman / Newman)
+
+With the Docker Compose stack running on port `8080`, run the Postman collection in Docker (`--delay-request 300` keeps requests under the gateway rate limit):
+
+```powershell
+docker run --rm -v "${PWD}/postman:/etc/newman" postman/newman run shopsphere.postman_collection.json -e shopsphere.postman_environment.json --env-var baseUrl=http://host.docker.internal:8080/api --delay-request 300
+```
+
 ## Dataset
 
 ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle to populate realistic products, customers, and historical orders (~100k orders).
@@ -137,4 +164,4 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 > Note: The CSV files are large and are **not stored in this repository** (ignored via `.gitignore`).
 
-Status: Day 7 complete
+Status: Day 8 complete

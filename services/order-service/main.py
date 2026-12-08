@@ -155,13 +155,16 @@ payment_consumer = SqsConsumer(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup checks, create tables, and manage the SQS consumer lifecycle."""
-    wait_for_database(max_retries=5, delay_seconds=3)
+    if os.getenv("TESTING") != "1":
+        wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
-    payment_consumer.start()
+    if os.getenv("TESTING") != "1":
+        payment_consumer.start()
     try:
         yield
     finally:
-        payment_consumer.stop()
+        if os.getenv("TESTING") != "1":
+            payment_consumer.stop()
 
 
 app = FastAPI(title="ShopSphere Order Service", lifespan=lifespan)
@@ -351,7 +354,10 @@ def get_order_stats(db: Session = Depends(get_db)):
     )
     orders_by_status = {row_status: count for row_status, count in status_rows}
 
-    month_expr = func.date_format(Order.created_at, "%Y-%m")
+    if engine.dialect.name == "sqlite":
+        month_expr = func.strftime("%Y-%m", Order.created_at)
+    else:
+        month_expr = func.date_format(Order.created_at, "%Y-%m")
     monthly_rows = (
         db.query(month_expr.label("month"), func.count(Order.id).label("orders"))
         .group_by(month_expr)
