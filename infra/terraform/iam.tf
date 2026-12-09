@@ -1,0 +1,92 @@
+# IAM role and instance profile for the EC2 server.
+# Using an IAM role means containers get temporary credentials automatically
+# via EC2 metadata (IMDSv2) instead of storing long-lived AWS keys in .env.
+
+resource "aws_iam_role" "ec2_role" {
+  name = "${var.project}-ec2-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          Service = "ec2.amazonaws.com"
+        }
+        Action = "sts:AssumeRole"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "ec2_profile" {
+  name = "${var.project}-ec2-role"
+  role = aws_iam_role.ec2_role.name
+}
+
+# Least-privilege permissions for ShopSphere SQS queues only.
+resource "aws_iam_role_policy" "sqs" {
+  name = "${var.project}-sqs-policy"
+  role = aws_iam_role.ec2_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "sqs:SendMessage",
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:ChangeMessageVisibility",
+          "sqs:GetQueueAttributes",
+          "sqs:GetQueueUrl"
+        ]
+        Resource = "arn:aws:sqs:${var.region}:${data.aws_caller_identity.current.account_id}:${var.project}-*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:ListQueues"]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+# Least-privilege S3 permissions: list bucket, read Olist data, write DB backups.
+resource "aws_iam_role_policy" "s3" {
+  name = "${var.project}-s3-policy"
+  role = aws_iam_role.ec2_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = aws_s3_bucket.data.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${aws_s3_bucket.data.arn}/data/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "${aws_s3_bucket.data.arn}/backups/*"
+      }
+    ]
+  })
+}
+
+# AWS managed policies for CloudWatch metrics/logs and Session Manager access.
+resource "aws_iam_role_policy_attachment" "cloudwatch" {
+  role       = aws_iam_role.ec2_role.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
+}
+
+resource "aws_iam_role_policy_attachment" "ssm" {
+  role       = aws_iam_role.ec2_role.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
