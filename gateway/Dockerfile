@@ -1,5 +1,5 @@
 # Use the lightweight official Nginx 1.27 Alpine image
-FROM nginx:1.27-alpine
+FROM nginx:1.31-alpine
 
 # Replace the default Nginx configuration with our API Gateway config
 COPY nginx.conf /etc/nginx/nginx.conf
