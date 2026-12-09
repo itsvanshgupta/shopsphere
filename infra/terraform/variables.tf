@@ -80,3 +80,24 @@ variable "compose_version" {
   # making it the latest stable release that is at least 2 weeks old (v5.8.1 is newer).
   default = "v5.8.0"
 }
+
+variable "github_repository" {
+  description = "GitHub repository allowed to deploy via OIDC, in owner/repo format."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be in 'owner/repo' format (e.g. alice/shopsphere)."
+  }
+}
+
+variable "ecr_keep_images" {
+  description = "Number of recent images to keep per ECR repository."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.ecr_keep_images >= 1
+    error_message = "ecr_keep_images must be at least 1."
+  }
+}

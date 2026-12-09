@@ -34,3 +34,18 @@ output "instance_role_name" {
   description = "Name of the IAM role attached to the EC2 instance."
   value       = aws_iam_role.ec2_role.name
 }
+
+output "ecr_registry" {
+  description = "Base ECR registry hostname for docker login and image tags."
+  value       = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.region}.amazonaws.com"
+}
+
+output "ecr_repository_urls" {
+  description = "Full ECR repository URLs for each service and the gateway."
+  value       = { for name, repo in aws_ecr_repository.services : name => repo.repository_url }
+}
+
+output "github_actions_role_arn" {
+  description = "ARN of the IAM role assumed by GitHub Actions via OIDC."
+  value       = aws_iam_role.github_actions.arn
+}

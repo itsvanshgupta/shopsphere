@@ -1,0 +1,257 @@
+name: ShopSphere CI/CD
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Minimal default permissions for all jobs; OIDC jobs opt into id-token: write.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-test-${{ matrix.service }}-${{ github.ref }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - user-service
+          - product-service
+          - order-service
+          - payment-service
+          - notification-service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: services/${{ matrix.service }}/requirements*.txt
+
+      - name: Install dependencies
+        working-directory: services/${{ matrix.service }}
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run pytest with coverage
+        working-directory: services/${{ matrix.service }}
+        env:
+          TESTING: "1"
+        run: pytest -q --cov=. --cov-report=term-missing --cov-report=xml:coverage.xml
+
+      - name: Write coverage to job summary
+        if: always()
+        working-directory: services/${{ matrix.service }}
+        run: |
+          if [ -f coverage.xml ]; then
+            PCT=$(python3 -c "import xml.etree.ElementTree as ET; r=ET.parse('coverage.xml').getroot(); print(round(float(r.attrib['line-rate'])*100, 1))")
+            echo "| ${{ matrix.service }} | ${PCT}% |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage.xml
+
+  validate:
+    name: Validate Infra, Gateway & Scripts
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-validate-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting and validity
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Build gateway image and run nginx -t
+        run: |
+          docker build -t shopsphere-gateway-validate ./gateway
+          docker run --rm shopsphere-gateway-validate nginx -t
+
+      - name: Lint shell scripts with ShellCheck
+        run: shellcheck scripts/*.sh
+
+      - name: Scan repository for secret patterns
+        run: bash scripts/check_secrets.sh
+
+      - name: Validate production Docker Compose config
+        env:
+          ECR_REGISTRY: 123456789012.dkr.ecr.ap-south-1.amazonaws.com
+          IMAGE_TAG: validate
+          DB_ROOT_PASSWORD: dummy-root-password
+          DB_USER: shop
+          DB_PASSWORD: dummy-db-password
+          JWT_SECRET: dummy-jwt-secret
+          JWT_EXPIRE_MINUTES: "60"
+          INTERNAL_API_KEY: dummy-internal-key
+          AWS_REGION: ap-south-1
+          SQS_ORDER_CREATED_URL: https://sqs.ap-south-1.amazonaws.com/123456789012/shopsphere-prod-order-created
+          SQS_PAYMENT_RESULT_URL: https://sqs.ap-south-1.amazonaws.com/123456789012/shopsphere-prod-payment-result
+          SQS_NOTIFICATIONS_URL: https://sqs.ap-south-1.amazonaws.com/123456789012/shopsphere-prod-notifications
+          PAYMENT_MAX_AMOUNT: "1000"
+          PAYMENT_FLAKY_RATE: "0"
+          CIRCUIT_FAILURE_THRESHOLD: "5"
+          CIRCUIT_RECOVERY_SECONDS: "30"
+        run: docker compose -f docker-compose.prod.yml config -q
+
+  build-push:
+    name: Build & Push (${{ matrix.name }})
+    needs: [test, validate]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: user-service
+            context: ./services/user-service
+          - name: product-service
+            context: ./services/product-service
+          - name: order-service
+            context: ./services/order-service
+          - name: payment-service
+            context: ./services/payment-service
+          - name: notification-service
+            context: ./services/notification-service
+          - name: gateway
+            context: ./gateway
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push immutable SHA image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/shopsphere/${{ matrix.name }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy to EC2 via SSM
+    needs: build-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy via AWS SSM and wait for result
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          TARGET_SHA: ${{ github.sha }}
+          REPO_FULL: ${{ github.repository }}
+          WORKFLOW_START: ${{ github.run_started_at }}
+        run: |
+          DEPLOY_START=$(date +%s)
+          REPO_URL="https://github.com/${REPO_FULL}.git"
+
+          PARAMS_JSON=$(REPO_URL="$REPO_URL" python3 -c '
+          import json, os
+          cmds = [
+              "set -euo pipefail",
+              "touch /var/log/shopsphere-deploy.log && chown ec2-user:ec2-user /var/log/shopsphere-deploy.log",
+              f"if [ ! -d /opt/shopsphere/.git ]; then mkdir -p /opt/shopsphere && chown ec2-user:ec2-user /opt/shopsphere && sudo -u ec2-user git clone {os.environ[\"REPO_URL\"]} /opt/shopsphere; fi",
+              f"sudo -u ec2-user REPO_URL={os.environ[\"REPO_URL\"]} bash /opt/shopsphere/scripts/deploy.sh {os.environ[\"TARGET_SHA\"]}",
+          ]
+          print(json.dumps({"commands": cmds}))
+          ')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --timeout-seconds 300 \
+            --parameters "$PARAMS_JSON" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: ${COMMAND_ID}"
+
+          # Wait for command completion without failing before we print logs.
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" || true
+
+          INVOCATION_JSON=$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --output json)
+
+          STATUS=$(printf '%s' "$INVOCATION_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin).get('Status','Unknown'))")
+          STDOUT=$(printf '%s' "$INVOCATION_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin).get('StandardOutputContent',''))")
+          STDERR=$(printf '%s' "$INVOCATION_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin).get('StandardErrorContent',''))")
+
+          echo "=== SSM Status: ${STATUS} ==="
+          echo "--- STDOUT ---"
+          echo "$STDOUT"
+          echo "--- STDERR ---"
+          echo "$STDERR"
+
+          DEPLOY_END=$(date +%s)
+          DEPLOY_DURATION=$((DEPLOY_END - DEPLOY_START))
+          WF_START_EPOCH=$(date -d "$WORKFLOW_START" +%s)
+          TOTAL_DURATION=$((DEPLOY_END - WF_START_EPOCH))
+
+          {
+            echo "### Production Deployment Summary"
+            echo "- **Commit SHA:** \`${TARGET_SHA}\`"
+            echo "- **SSM Status:** \`${STATUS}\`"
+            echo "- **Deploy Duration:** ${DEPLOY_DURATION}s"
+            echo "- **Total Workflow Duration:** ${TOTAL_DURATION}s"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$STATUS" != "Success" ]; then
+            echo "Deployment failed with SSM status: ${STATUS}"
+            exit 1
+          fi

@@ -225,9 +225,15 @@ __marimo__/
 
 # ShopSphere (Terraform, keys, datasets, Node)
 *.pem
+*shopsphere-key*
 *.tfstate
+*.tfstate.*
 *.tfstate.backup
+*.tfvars
+!*.tfvars.example
 .terraform/
+tfplan
+crash.log
 data/*.csv
 data/**/*.csv
 node_modules/
