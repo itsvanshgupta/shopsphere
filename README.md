@@ -1,5 +1,7 @@
 # ShopSphere
 
+[![ShopSphere CI/CD](https://github.com/itsvanshgupta/shopsphere/actions/workflows/cicd.yml/badge.svg)](https://github.com/itsvanshgupta/shopsphere/actions/workflows/cicd.yml)
+
 ShopSphere is a cloud-native, microservices-based e-commerce platform designed to handle user accounts, product catalogs, order processing, payments, customer notifications, and AI-powered shopping assistance. Each domain runs as an independent service behind an Nginx API gateway in Docker Compose, using MySQL for persistence and AWS SQS for event-driven order, payment, and notification workflows.
 
 ## Tech Stack
@@ -164,4 +166,52 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 > Note: The CSV files are large and are **not stored in this repository** (ignored via `.gitignore`).
 
-Status: Day 8 complete
+## CI/CD
+
+```mermaid
+flowchart LR
+    Push["Push / PR"] --> Test["pytest + coverage (5 services)"]
+    Push --> Validate["Terraform + Nginx + ShellCheck + Compose + Secrets"]
+    Test --> Gate{"Push to main?"}
+    Validate --> Gate
+    Gate -->|"Yes"| Build["Build & Push SHA Images to ECR"]
+    Build --> Deploy["Deploy via AWS SSM (deploy.sh)"]
+    Deploy --> Smoke["Health & Smoke Tests"]
+    Smoke -->|"Pass"| Done["Save .deployed_tag & Prune"]
+    Smoke -->|"Fail"| Rollback["Rollback to Previous Tag & Exit 1"]
+```
+
+### Repository Variables (GitHub Secrets: None)
+
+All credentials come from **GitHub OIDC** (`id-token: write`) and **AWS SSM Parameter Store** (`/shopsphere/prod/*`). Only non-secret repository **Variables** (`Settings -> Secrets and variables -> Actions -> Variables`) are configured:
+
+| Variable | Example / Source | Purpose |
+| --- | --- | --- |
+| `AWS_ROLE_ARN` | `terraform output -raw github_actions_role_arn` | IAM role assumed by GitHub Actions via OIDC |
+| `AWS_REGION` | `ap-south-1` | AWS region for ECR and SSM |
+| `EC2_INSTANCE_ID` | `terraform output -raw instance_id` | Target EC2 server for `aws ssm send-command` |
+
+> **GitHub Secrets used:** None.
+
+### Production Runbooks (EC2 via SSH or SSM Session Manager)
+
+- **Roll back to a previous commit SHA:**
+  ```bash
+  cat /opt/shopsphere/.deployed_tag
+  sudo -u ec2-user bash /opt/shopsphere/scripts/deploy.sh <previous-git-sha>
+  ```
+- **Read server & container logs:**
+  ```bash
+  tail -n 100 /var/log/shopsphere-deploy.log
+  cd /opt/shopsphere && docker compose -f docker-compose.prod.yml logs -f --tail=100
+  ```
+- **Load Olist data in production (syncs CSVs from S3 and runs loader on the Compose network):**
+  ```bash
+  sudo -u ec2-user bash /opt/shopsphere/scripts/load_olist_prod.sh
+  ```
+- **Take a MySQL backup to S3 (`s3://<S3_BUCKET>/backups/<timestamp>.sql.gz`):**
+  ```bash
+  sudo -u ec2-user bash /opt/shopsphere/scripts/backup_mysql.sh
+  ```
+
+Status: Day 10 complete

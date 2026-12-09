@@ -1,0 +1,225 @@
+# Production Docker Compose file deployed on EC2.
+# Images are pulled from Amazon ECR using immutable commit SHA tags.
+# No AWS keys are passed here: containers read temporary credentials from the EC2 IAM role.
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: shopsphere-mysql
+    restart: unless-stopped
+    # Memory-saving settings for a small EC2 server (128MB InnoDB pool, no performance_schema)
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --innodb-buffer-pool-size=128M --performance-schema=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./infra/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+  user-service:
+    image: ${ECR_REGISTRY}/shopsphere/user-service:${IMAGE_TAG}
+    container_name: shopsphere-user-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+  product-service:
+    image: ${ECR_REGISTRY}/shopsphere/product-service:${IMAGE_TAG}
+    container_name: shopsphere-product-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+  order-service:
+    image: ${ECR_REGISTRY}/shopsphere/order-service:${IMAGE_TAG}
+    container_name: shopsphere-order-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      PRODUCT_SERVICE_URL: http://product-service:8002
+      AWS_REGION: ${AWS_REGION}
+      SQS_ORDER_CREATED_URL: ${SQS_ORDER_CREATED_URL}
+      SQS_PAYMENT_RESULT_URL: ${SQS_PAYMENT_RESULT_URL}
+      SQS_NOTIFICATIONS_URL: ${SQS_NOTIFICATIONS_URL}
+      CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
+      CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+  payment-service:
+    image: ${ECR_REGISTRY}/shopsphere/payment-service:${IMAGE_TAG}
+    container_name: shopsphere-payment-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      AWS_REGION: ${AWS_REGION}
+      SQS_ORDER_CREATED_URL: ${SQS_ORDER_CREATED_URL}
+      SQS_PAYMENT_RESULT_URL: ${SQS_PAYMENT_RESULT_URL}
+      PAYMENT_MAX_AMOUNT: ${PAYMENT_MAX_AMOUNT}
+      PAYMENT_FLAKY_RATE: ${PAYMENT_FLAKY_RATE:-0}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+  notification-service:
+    image: ${ECR_REGISTRY}/shopsphere/notification-service:${IMAGE_TAG}
+    container_name: shopsphere-notification-service
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      AWS_REGION: ${AWS_REGION}
+      SQS_NOTIFICATIONS_URL: ${SQS_NOTIFICATIONS_URL}
+      USER_SERVICE_URL: http://user-service:8001
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
+      CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+  gateway:
+    image: ${ECR_REGISTRY}/shopsphere/gateway:${IMAGE_TAG}
+    container_name: shopsphere-gateway
+    restart: unless-stopped
+    # Only the gateway is exposed on port 80; MySQL and backend services stay internal.
+    ports:
+      - "80:80"
+    depends_on:
+      user-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - shopsphere-net
+
+networks:
+  shopsphere-net:
+    driver: bridge
+
+volumes:
+  mysql_data:

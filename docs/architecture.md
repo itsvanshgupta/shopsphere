@@ -52,3 +52,38 @@ stateDiagram-v2
     HALF_OPEN --> CLOSED: trial call succeeds
     HALF_OPEN --> OPEN: trial call fails
 ```
+
+## AWS Production Architecture (Terraform)
+
+```mermaid
+flowchart TB
+    GH["GitHub Actions\n(main branch)"] -->|"1. OIDC AssumeRoleWithWebIdentity"| OIDC["IAM OIDC Provider\n+ Role (shopsphere-github-actions)"]
+    GH -->|"2. Push immutable\nSHA-tagged images"| ECR["6 Private ECR Repos\n(shopsphere/*)"]
+    GH -->|"3. ssm:SendCommand\n(AWS-RunShellScript)"| SSM["AWS SSM\n+ Parameter Store (/shopsphere/prod/*)"]
+
+    Admin["Developer / Customer"] -->|"SSH :22 (my /32 IP)\nHTTP :80"| IGW["Internet Gateway"]
+
+    subgraph AWS["AWS Region: ap-south-1"]
+        subgraph VPC["VPC (10.0.0.0/16)"]
+            IGW --> PubSubnet["Public Subnet (10.0.1.0/24)"]
+            subgraph SG["Security Group (shopsphere-server-sg)"]
+                EC2["EC2 (Amazon Linux 2023 + Elastic IP)\nIMDSv2 hop limit = 2\nDocker + Compose (Gateway + Services + MySQL)"]
+            end
+            PubSubnet --> SG
+        end
+
+        IAM["IAM Role (shopsphere-ec2-role)\n+ Instance Profile"] -.->|"temporary creds"| EC2
+        ECR -->|"pull images"| EC2
+        SSM -->|"deploy commands &\nencrypted config"| EC2
+
+        EC2 <-->|"SQS API"| SQS["3 Production SQS Queues\n+ 3 Dead-Letter Queues (-dlq)"]
+        EC2 <-->|"data/ (read), backups/ (write)"| S3["Private S3 Bucket\n(SSE-S3, Public Access Blocked,\n30d backup lifecycle)"]
+    end
+```
+
+1. All AWS infrastructure lives in `ap-south-1` inside a single VPC (`10.0.0.0/16`) and one public subnet (`10.0.1.0/24`) with an Internet Gateway (skipping a NAT Gateway to save ~$32/month).
+2. A security group restricts SSH (`22`) to your `/32` IP and HTTP (`80`) to your allowed CIDR until post-hardening, while allowing outbound traffic for updates and AWS API calls.
+3. GitHub Actions authenticates to AWS via OIDC (`shopsphere-github-actions`, locked strictly to `refs/heads/main`) with zero stored AWS keys, pushes immutable commit-SHA images to 6 private ECR repositories, and triggers deploys over AWS SSM (`AWS-RunShellScript`).
+4. The EC2 server gets a static Elastic IP, an encrypted 20 GB `gp3` volume, 2 GB swap, Docker, and Docker Compose via `user_data`.
+5. The EC2 instance uses `shopsphere-ec2-role` with IMDSv2 `hop_limit = 2` so containers reach temporary credentials, pull ECR images, and read encrypted `/shopsphere/prod/*` secrets via `render_env.sh`.
+6. Production deploys run `docker-compose.prod.yml` (`deploy.sh`), verify `/health` and `/api/health/*`, roll back automatically on failure, and support S3 backups (`backup_mysql.sh`) and S3-synced Olist imports (`load_olist_prod.sh`).

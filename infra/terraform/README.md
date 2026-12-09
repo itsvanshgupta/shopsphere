@@ -6,7 +6,9 @@ Provisions the production AWS infrastructure for ShopSphere in `ap-south-1` usin
 
 - **Network (`network.tf`):** 1 VPC (`10.0.0.0/16` with DNS hostnames), 1 public subnet (`10.0.1.0/24`), 1 Internet Gateway, and a public route table (no NAT Gateway to avoid ~$32/month charges).
 - **Security (`security.tf`):** 1 EC2 security group allowing inbound port `22` (SSH from your `/32` IP only), inbound port `80` (HTTP, defaulting to your IP until Day 15 hardening), and all outbound traffic.
-- **IAM (`iam.tf`):** Role and instance profile `shopsphere-ec2-role` with least-privilege SQS and S3 permissions plus `CloudWatchAgentServerPolicy` and `AmazonSSMManagedInstanceCore` (no IAM users or static AWS keys).
+- **IAM (`iam.tf`):** Role and instance profile `shopsphere-ec2-role` with least-privilege SQS, S3, ECR pull, and SSM Parameter Store (`/shopsphere/prod/*` + KMS decrypt) permissions plus `CloudWatchAgentServerPolicy` and `AmazonSSMManagedInstanceCore` (no IAM users or static AWS keys).
+- **Container Registry (`ecr.tf`):** 6 private ECR repositories (`user-service`, `product-service`, `order-service`, `payment-service`, `notification-service`, `gateway`) with immutable tags, scan-on-push, AES256 encryption, and lifecycle policies keeping the latest `ecr_keep_images` (`5`) images and expiring untagged images after 1 day.
+- **CI/CD OIDC (`github_oidc.tf`):** GitHub Actions OIDC identity provider and `shopsphere-github-actions` role restricted strictly to `repo:<github_repository>:ref:refs/heads/main`, granting ECR push + SSM `SendCommand` on the EC2 server without storing AWS access keys in GitHub.
 - **Compute (`ec2.tf`, `user_data.sh.tftpl`):** Amazon Linux 2023 (`x86_64`) EC2 instance (`t3.small` default) with encrypted 20 GB `gp3` volume, IMDSv2 with `hop_limit = 2` (so Docker containers can reach the IAM role), Elastic IP, 2 GB swap, Docker, and Docker Compose `v5.8.0`.
 - **Messaging (`sqs.tf`):** 3 production SQS queues (`shopsphere-prod-order-created`, `shopsphere-prod-payment-result`, `shopsphere-prod-notifications`) with 20s long polling and 3 matching `-dlq` dead-letter queues (`maxReceiveCount = 3`).
 - **Storage (`s3.tf`):** Private encrypted S3 bucket (`shopsphere-<account-id>-<region>`) blocking all public access and expiring `backups/` objects after 30 days.
@@ -21,7 +23,7 @@ Provisions the production AWS infrastructure for ShopSphere in `ap-south-1` usin
    ```powershell
    (Invoke-RestMethod -Uri "https://checkip.amazonaws.com").Trim() + "/32"
    ```
-3. Copy `terraform.tfvars.example` to `terraform.tfvars` and paste your `/32` IP:
+3. Copy `terraform.tfvars.example` to `terraform.tfvars` and set both `ssh_allowed_cidr` (your `/32` IP) and `github_repository` (`owner/repo`):
    ```powershell
    cd infra\terraform
    Copy-Item terraform.tfvars.example terraform.tfvars
