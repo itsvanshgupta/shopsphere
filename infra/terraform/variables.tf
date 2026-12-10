@@ -91,6 +91,16 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject" {
+  description = "Exact GitHub OIDC sub claim including permanent owner and repository IDs."
+  type        = string
+  default     = null
+  nullable    = true
+  # GitHub now puts the permanent owner and repository IDs inside the OIDC "sub"
+  # claim, for example repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main,
+  # so the old name-only form no longer matches.
+}
+
 variable "ecr_keep_images" {
   description = "Number of recent images to keep per ECR repository."
   type        = number

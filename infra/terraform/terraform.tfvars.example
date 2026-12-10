@@ -1,7 +1,8 @@
 # Copy this file to terraform.tfvars and replace with your real values.
 # Never commit terraform.tfvars to Git.
-ssh_allowed_cidr  = "203.0.113.10/32"
-github_repository = "owner/shopsphere"
+ssh_allowed_cidr    = "203.0.113.10/32"
+github_repository   = "owner/shopsphere"
+github_oidc_subject = "repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main"
 
 # Optional overrides:
 # region          = "ap-south-1"

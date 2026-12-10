@@ -12,6 +12,7 @@ resource "aws_iam_role" "github_actions" {
   name = "${var.project}-github-actions"
 
   # Trust ONLY the main branch of our exact GitHub repository (no wildcards).
+  # Supports both the new ID-stamped OIDC sub claim and the legacy name-only form.
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -24,7 +25,10 @@ resource "aws_iam_role" "github_actions" {
         Condition = {
           StringEquals = {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-            "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:ref:refs/heads/main"
+            "token.actions.githubusercontent.com:sub" = distinct(compact([
+              var.github_oidc_subject,
+              "repo:${var.github_repository}:ref:refs/heads/main",
+            ]))
           }
         }
       }
