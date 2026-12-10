@@ -91,7 +91,7 @@ resource "aws_iam_role_policy_attachment" "ssm" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
-# Allow the EC2 server to pull Docker images from our 6 private ECR repositories.
+# Allow the EC2 server to pull Docker images from our private ECR repositories.
 resource "aws_iam_role_policy" "ecr_pull" {
   name = "${var.project}-ecr-pull-policy"
   role = aws_iam_role.ec2_role.id

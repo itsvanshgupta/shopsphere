@@ -38,11 +38,13 @@ ShopSphere is a cloud-native, microservices-based e-commerce platform designed t
 | `GET /api/health/order` | `order-service:8003/health` | Order Service health + consumer counters |
 | `GET /api/health/payment` | `payment-service:8004/health` | Payment Service health + consumer counters |
 | `GET /api/health/notification` | `notification-service:8005/health` | Notification Service health + consumer counters |
+| `GET /api/health/ai` | `ai-service:8006/health` | AI Service health, model, circuit state & budget |
 | `/api/users/*` | `user-service:8001/users/*` | Rate limited (`5r/s`, `burst=10`); `/internal/*` is NOT exposed |
 | `/api/products*` | `product-service:8002/products*` | Supports sub-paths and query strings |
 | `/api/orders*` | `order-service:8003/orders*` | Supports sub-paths and query strings |
 | `/api/payments*` | `payment-service:8004/payments*` | Supports `/by-order/{id}` and `/stats` |
 | `/api/notifications*` | `notification-service:8005/notifications*` | Supports `?order_id=` and `/stats` |
+| `/api/ai*` | `ai-service:8006/ai*` | Stricter limit (`1r/s`, `burst=5`); RAG `/ask`, `/categories`, `/products/top` |
 
 ### Stopping the Stack
 
@@ -170,11 +172,11 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 ```mermaid
 flowchart LR
-    Push["Push / PR"] --> Test["pytest + coverage (5 services)"]
+    Push["Push / PR"] --> Test["pytest + coverage (6 services)"]
     Push --> Validate["Terraform + Nginx + ShellCheck + Compose + Secrets"]
     Test --> Gate{"Push to main?"}
     Validate --> Gate
-    Gate -->|"Yes"| Build["Build & Push SHA Images to ECR"]
+    Gate -->|"Yes"| Build["Build & Push 7 SHA Images to ECR"]
     Build --> Deploy["Deploy via AWS SSM (deploy.sh)"]
     Deploy --> Smoke["Health & Smoke Tests"]
     Smoke -->|"Pass"| Done["Save .deployed_tag & Prune"]
@@ -209,11 +211,15 @@ All credentials come from **GitHub OIDC** (`id-token: write`) and **AWS SSM Para
   ```bash
   sudo -u ec2-user bash /opt/shopsphere/scripts/load_olist_prod.sh
   ```
+- **Load Olist reviews into `aidb` in production (after CSVs are synced from S3):**
+  ```bash
+  sudo -u ec2-user bash /opt/shopsphere/scripts/load_reviews_prod.sh
+  ```
 - **Take a MySQL backup to S3 (`s3://<S3_BUCKET>/backups/<timestamp>.sql.gz`):**
   ```bash
   sudo -u ec2-user bash /opt/shopsphere/scripts/backup_mysql.sh
   ```
 
-Status: Day 10 complete
+Status: Day 11 complete
 
 Pipeline check.

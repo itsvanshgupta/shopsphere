@@ -82,6 +82,7 @@ run_smoke_tests() {
     "http://localhost/api/health/order"
     "http://localhost/api/health/payment"
     "http://localhost/api/health/notification"
+    "http://localhost/api/health/ai"
   )
   for url in "${endpoints[@]}"; do
     local code
@@ -95,10 +96,39 @@ run_smoke_tests() {
   return 0
 }
 
+ensure_databases() {
+  echo "Starting MySQL and waiting for it to become healthy..."
+  docker compose -f docker-compose.prod.yml up -d mysql
+
+  local deadline=$(( $(date +%s) + 120 ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    local cid
+    cid="$(docker compose -f docker-compose.prod.yml ps -q mysql)"
+    if [ -n "$cid" ]; then
+      local state
+      state="$(docker inspect --format '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo "missing")"
+      if [ "$state" = "healthy" ]; then
+        echo "MySQL is healthy; running ensure_databases.sql..."
+        # Use MYSQL_ROOT_PASSWORD already inside the container so no password is exposed on CLI.
+        # shellcheck disable=SC2016
+        docker compose -f docker-compose.prod.yml exec -T mysql \
+          sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root' \
+          < "${APP_DIR}/infra/mysql/ensure_databases.sql"
+        return 0
+      fi
+    fi
+    sleep 3
+  done
+
+  echo "Timed out waiting for MySQL to become healthy"
+  return 1
+}
+
 deploy_tag() {
   local tag="$1"
   export IMAGE_TAG="$tag"
   docker compose -f docker-compose.prod.yml pull
+  ensure_databases
   docker compose -f docker-compose.prod.yml up -d --remove-orphans
   wait_for_healthy
   run_smoke_tests

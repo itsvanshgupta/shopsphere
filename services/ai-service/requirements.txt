@@ -1,2 +1,8 @@
 fastapi
 uvicorn
+sqlalchemy
+pymysql
+cryptography
+python-dotenv
+PyJWT
+httpx
