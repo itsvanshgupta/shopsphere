@@ -118,6 +118,8 @@ resource "aws_iam_role_policy" "ecr_pull" {
 }
 
 # Allow EC2 to read production secrets/config from SSM Parameter Store and decrypt SecureStrings.
+# GetParametersByPath checks the permission against the path itself (no trailing slash),
+# while GetParameter checks each parameter inside it, so both addresses are needed.
 resource "aws_iam_role_policy" "ssm_parameters" {
   name = "${var.project}-ssm-parameters-policy"
   role = aws_iam_role.ec2_role.id
@@ -132,7 +134,10 @@ resource "aws_iam_role_policy" "ssm_parameters" {
           "ssm:GetParameters",
           "ssm:GetParameter",
         ]
-        Resource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project}/prod/*"
+        Resource = [
+          "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project}/prod",
+          "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/${var.project}/prod/*",
+        ]
       },
       {
         Effect   = "Allow"
