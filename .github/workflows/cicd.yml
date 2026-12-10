@@ -125,6 +125,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -179,6 +180,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
 
     steps:
       - name: Configure AWS credentials via OIDC
@@ -192,27 +194,31 @@ jobs:
           INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
           TARGET_SHA: ${{ github.sha }}
           REPO_FULL: ${{ github.repository }}
-          WORKFLOW_START: ${{ github.run_started_at }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           DEPLOY_START=$(date +%s)
           REPO_URL="https://github.com/${REPO_FULL}.git"
 
-          PARAMS_JSON=$(REPO_URL="$REPO_URL" python3 -c '
+          export REPO_URL TARGET_SHA
+          python3 - <<'PY' > params.json
           import json, os
+          repo_url = os.environ["REPO_URL"]
+          sha = os.environ["TARGET_SHA"]
           cmds = [
               "set -euo pipefail",
               "touch /var/log/shopsphere-deploy.log && chown ec2-user:ec2-user /var/log/shopsphere-deploy.log",
-              f"if [ ! -d /opt/shopsphere/.git ]; then mkdir -p /opt/shopsphere && chown ec2-user:ec2-user /opt/shopsphere && sudo -u ec2-user git clone {os.environ[\"REPO_URL\"]} /opt/shopsphere; fi",
-              f"sudo -u ec2-user REPO_URL={os.environ[\"REPO_URL\"]} bash /opt/shopsphere/scripts/deploy.sh {os.environ[\"TARGET_SHA\"]}",
+              "if [ ! -d /opt/shopsphere/.git ]; then mkdir -p /opt/shopsphere && chown ec2-user:ec2-user /opt/shopsphere && sudo -u ec2-user git clone " + repo_url + " /opt/shopsphere; fi",
+              "sudo -u ec2-user REPO_URL=" + repo_url + " bash /opt/shopsphere/scripts/deploy.sh " + sha,
           ]
           print(json.dumps({"commands": cmds}))
-          ')
+          PY
 
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
             --timeout-seconds 300 \
-            --parameters "$PARAMS_JSON" \
+            --parameters file://params.json \
             --query "Command.CommandId" \
             --output text)
 
@@ -281,15 +287,24 @@ jobs:
 
           DEPLOY_END=$(date +%s)
           DEPLOY_DURATION=$((DEPLOY_END - DEPLOY_START))
-          WF_START_EPOCH=$(date -d "$WORKFLOW_START" +%s)
-          TOTAL_DURATION=$((DEPLOY_END - WF_START_EPOCH))
+          TOTAL_DURATION_TEXT="unavailable"
+          if WF_START=$(gh api "repos/${REPO_FULL}/actions/runs/${RUN_ID}" --jq .run_started_at 2>/dev/null) && [ -n "$WF_START" ]; then
+            if WF_START_EPOCH=$(date -d "$WF_START" +%s 2>/dev/null); then
+              TOTAL_DURATION=$((DEPLOY_END - WF_START_EPOCH))
+              TOTAL_DURATION_TEXT="${TOTAL_DURATION}s"
+            else
+              echo "total duration unavailable"
+            fi
+          else
+            echo "total duration unavailable"
+          fi
 
           {
             echo "### Production Deployment Summary"
             echo "- **Commit SHA:** \`${TARGET_SHA}\`"
             echo "- **SSM Status:** \`${STATUS}\`"
             echo "- **Deploy Duration:** ${DEPLOY_DURATION}s"
-            echo "- **Total Workflow Duration:** ${TOTAL_DURATION}s"
+            echo "- **Total Workflow Duration:** ${TOTAL_DURATION_TEXT}"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$TIMED_OUT" -eq 1 ] || [ "$STATUS" != "Success" ]; then
