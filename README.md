@@ -220,6 +220,17 @@ All credentials come from **GitHub OIDC** (`id-token: write`) and **AWS SSM Para
   sudo -u ec2-user bash /opt/shopsphere/scripts/backup_mysql.sh
   ```
 
-Status: Day 11 complete
+## Monitoring
+
+- **Structured JSON Logs (`logging_config.py` + `request_context.py`):** Every Python service emits single-line JSON logs (`ts`, `level`, `service`, `trace_id`, `message`, plus `method`, `path`, `status`, `duration_ms` for HTTP requests). `X-Request-ID` is preserved from incoming requests or generated cleanly, stored in a `contextvar` across HTTP calls and SQS consumers (`consumer.py`), and returned to callers while excluding `/health` and never logging bodies, passwords, tokens, or API keys.
+- **Production Log Shipping (`awslogs`):** [docker-compose.prod.yml](docker-compose.prod.yml) uses Docker's non-blocking `awslogs` driver (`max-buffer-size: 4m`, `awslogs-create-group: "false"`) sending container stdout to `/shopsphere/prod/<service>`.
+- **Application Metrics (`metrics.py`):** Controlled by `METRICS_ENABLED` (default off locally, `"true"` in production). A thread-safe per-minute aggregator flushes `Requests`, `Errors5xx`, `LatencyMs` (5 ms rounded `Values`/`Counts` histogram for p95), and business metrics (`OrdersCreated`, `PaymentsSucceeded`, `PaymentsFailed`, `AiAnswers`, `AiDegraded`) to CloudWatch namespace `ShopSphere` (dimension `Service=<service>`), dropping batches with a warning on flush failure so requests are never impacted.
+- **Host Metrics (`monitoring/cloudwatch-agent.json`):** `amazon-cloudwatch-agent` collects `mem_used_percent` and `disk_used_percent` for `/` every 60s under namespace `ShopSphere/Host` (dimension `InstanceId`). `scripts/deploy.sh` configures the agent and checks log groups with warnings only so monitoring issues never fail a deployment.
+- **Traffic Generator (`scripts/traffic_demo.py`):** Generates mixed product, order, error (`404`/`409`), and optional AI (`--with-ai`) traffic for dashboards:
+  ```powershell
+  python scripts/traffic_demo.py --base-url http://localhost:8080/api --minutes 5 --rps 2 --with-ai
+  ```
+
+Status: Day 12 complete
 
 Pipeline check.

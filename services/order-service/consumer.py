@@ -11,6 +11,8 @@ import boto3
 from botocore.config import Config
 from dotenv import load_dotenv
 
+from request_context import reset_trace_id, set_trace_id
+
 # Load root .env when running locally; inside Docker, env vars are passed directly.
 _resolved_path = Path(__file__).resolve()
 if len(_resolved_path.parents) > 2:
@@ -108,11 +110,15 @@ class SqsConsumer:
         receive_count = msg.get("Attributes", {}).get("ApproximateReceiveCount", "?")
         event_id = "unknown"
         trace_id = "unknown"
+        ctx_token = None
 
         try:
             body = json.loads(msg.get("Body", ""))
             event_id = body.get("event_id", "unknown")
-            trace_id = body.get("trace_id", "unknown")
+            raw_trace_id = body.get("trace_id")
+            if raw_trace_id:
+                trace_id = str(raw_trace_id)
+                ctx_token = set_trace_id(trace_id)
 
             self.handler(body)
 
@@ -161,3 +167,6 @@ class SqsConsumer:
                     self.name,
                     event_id,
                 )
+        finally:
+            if ctx_token is not None:
+                reset_trace_id(ctx_token)

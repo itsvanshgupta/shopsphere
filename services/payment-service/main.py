@@ -21,7 +21,15 @@ from sqlalchemy.orm import Session
 
 from consumer import SqsConsumer
 from database import Base, SessionLocal, engine, get_db
+from logging_config import setup_logging
+from metrics import (
+    configure_metrics,
+    record_business_metric,
+    start_metrics_flusher,
+    stop_metrics_flusher,
+)
 from models import Payment
+from request_context import RequestContextMiddleware
 from schemas import PaymentResponse, PaymentStatsResponse
 from security import get_current_user_id
 from sqs_publisher import publish_event
@@ -40,7 +48,8 @@ PAYMENT_MAX_AMOUNT = os.getenv("PAYMENT_MAX_AMOUNT", "1000")
 # Must stay 0 in normal use.
 PAYMENT_FLAKY_RATE = os.getenv("PAYMENT_FLAKY_RATE", "0")
 
-logging.basicConfig(level=logging.INFO)
+setup_logging("payment-service")
+configure_metrics("payment-service")
 logger = logging.getLogger("payment-service")
 
 
@@ -60,9 +69,11 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
-            print(
-                f"MySQL not ready (attempt {attempt}/{max_retries}). "
-                f"Retrying in {delay_seconds}s..."
+            logger.warning(
+                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                attempt,
+                max_retries,
+                delay_seconds,
             )
             time.sleep(delay_seconds)
 
@@ -156,6 +167,9 @@ def handle_order_created(event: dict) -> None:
         db.refresh(payment)
 
         _publish_payment_result(payment, trace_id)
+        record_business_metric(
+            "PaymentsSucceeded" if payment.status == "SUCCESS" else "PaymentsFailed"
+        )
         logger.info(
             "Processed payment_id=%s for order_id=%s status=%s (trace_id=%s)",
             payment.id,
@@ -182,11 +196,13 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     if os.getenv("TESTING") != "1":
         order_consumer.start()
+        start_metrics_flusher()
     try:
         yield
     finally:
         if os.getenv("TESTING") != "1":
             order_consumer.stop()
+            stop_metrics_flusher()
 
 
 app = FastAPI(title="ShopSphere Payment Service", lifespan=lifespan)
@@ -199,6 +215,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.get("/health")

@@ -23,10 +23,13 @@ services:
       retries: 5
       start_period: 30s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/mysql
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -45,6 +48,9 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      AWS_REGION: ${AWS_REGION}
+      METRICS_ENABLED: "true"
+      METRICS_NAMESPACE: ShopSphere
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 10s
@@ -52,10 +58,13 @@ services:
       retries: 5
       start_period: 15s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/user-service
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -73,6 +82,9 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      AWS_REGION: ${AWS_REGION}
+      METRICS_ENABLED: "true"
+      METRICS_NAMESPACE: ShopSphere
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 10s
@@ -80,10 +92,13 @@ services:
       retries: 5
       start_period: 15s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/product-service
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -110,6 +125,8 @@ services:
       SQS_NOTIFICATIONS_URL: ${SQS_NOTIFICATIONS_URL}
       CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
       CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
+      METRICS_ENABLED: "true"
+      METRICS_NAMESPACE: ShopSphere
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
       interval: 10s
@@ -117,10 +134,13 @@ services:
       retries: 5
       start_period: 15s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/order-service
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -143,6 +163,8 @@ services:
       SQS_PAYMENT_RESULT_URL: ${SQS_PAYMENT_RESULT_URL}
       PAYMENT_MAX_AMOUNT: ${PAYMENT_MAX_AMOUNT}
       PAYMENT_FLAKY_RATE: ${PAYMENT_FLAKY_RATE:-0}
+      METRICS_ENABLED: "true"
+      METRICS_NAMESPACE: ShopSphere
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
       interval: 10s
@@ -150,10 +172,13 @@ services:
       retries: 5
       start_period: 15s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/payment-service
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -177,6 +202,8 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
       CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
+      METRICS_ENABLED: "true"
+      METRICS_NAMESPACE: ShopSphere
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
       interval: 10s
@@ -184,10 +211,13 @@ services:
       retries: 5
       start_period: 15s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/notification-service
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -212,6 +242,9 @@ services:
       AI_USER_PER_MINUTE: ${AI_USER_PER_MINUTE:-10}
       CIRCUIT_FAILURE_THRESHOLD: ${CIRCUIT_FAILURE_THRESHOLD:-5}
       CIRCUIT_RECOVERY_SECONDS: ${CIRCUIT_RECOVERY_SECONDS:-30}
+      AWS_REGION: ${AWS_REGION}
+      METRICS_ENABLED: "true"
+      METRICS_NAMESPACE: ShopSphere
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8006/health')"]
       interval: 10s
@@ -219,10 +252,13 @@ services:
       retries: 5
       start_period: 15s
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/ai-service
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 
@@ -247,10 +283,13 @@ services:
       ai-service:
         condition: service_healthy
     logging:
-      driver: json-file
+      driver: awslogs
       options:
-        max-size: "10m"
-        max-file: "3"
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /shopsphere/prod/gateway
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
     networks:
       - shopsphere-net
 

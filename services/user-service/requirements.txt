@@ -7,3 +7,4 @@ python-dotenv
 PyJWT
 pydantic[email]
 bcrypt
+boto3

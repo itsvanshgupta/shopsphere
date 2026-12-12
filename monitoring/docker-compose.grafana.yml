@@ -1,0 +1,24 @@
+# Local-only Grafana stack that connects to AWS CloudWatch from your laptop.
+# Pinned to 13.3.2 (released 2026-11-24, over 2 weeks old) for reproducible dashboards.
+
+services:
+  grafana:
+    image: grafana/grafana-oss:13.3.2
+    container_name: shopsphere-grafana
+    restart: unless-stopped
+    # Bind strictly to localhost so Grafana is never exposed on LAN or public interfaces.
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    # Pass AWS credentials from your current shell session (never hardcode keys here).
+    environment:
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
+      - AWS_REGION
+
+volumes:
+  grafana_data:

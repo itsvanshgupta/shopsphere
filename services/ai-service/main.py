@@ -20,8 +20,16 @@ from sqlalchemy.orm import Session
 
 from database import Base, engine, get_db
 import llm_client
+from logging_config import setup_logging
+from metrics import (
+    configure_metrics,
+    record_business_metric,
+    start_metrics_flusher,
+    stop_metrics_flusher,
+)
 from models import Review, UsageDaily
 import rag
+from request_context import RequestContextMiddleware
 from schemas import AskRequest, AskResponse, CategoryStat, TopProductStat
 from security import get_current_user_id
 
@@ -32,7 +40,8 @@ if len(_resolved_path.parents) > 2:
     if ENV_PATH.is_file():
         load_dotenv(dotenv_path=ENV_PATH)
 
-logging.basicConfig(level=logging.INFO)
+setup_logging("ai-service")
+configure_metrics("ai-service")
 logger = logging.getLogger("ai-service")
 
 DEFAULT_USER_PER_MINUTE = 10
@@ -76,9 +85,11 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
-            print(
-                f"MySQL not ready (attempt {attempt}/{max_retries}). "
-                f"Retrying in {delay_seconds}s..."
+            logger.warning(
+                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                attempt,
+                max_retries,
+                delay_seconds,
             )
             time.sleep(delay_seconds)
 
@@ -107,7 +118,13 @@ async def lifespan(app: FastAPI):
         wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
     ensure_fulltext_index()
-    yield
+    if os.getenv("TESTING") != "1":
+        start_metrics_flusher()
+    try:
+        yield
+    finally:
+        if os.getenv("TESTING") != "1":
+            stop_metrics_flusher()
 
 
 app = FastAPI(title="ShopSphere AI Service", lifespan=lifespan)
@@ -120,6 +137,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.get("/health")
@@ -149,7 +167,11 @@ def ask(
 ):
     """Answer a product/review question using 4-step RAG (JWT + per-user rate limit)."""
     _enforce_user_rate_limit(user_id)
-    return rag.ask_question(db, payload)
+    response = rag.ask_question(db, payload)
+    record_business_metric("AiAnswers")
+    if response.degraded:
+        record_business_metric("AiDegraded")
+    return response
 
 
 @app.get("/ai/categories", response_model=list[CategoryStat])

@@ -14,6 +14,7 @@ Provisions the production AWS infrastructure for ShopSphere in `ap-south-1` usin
 - **Compute (`ec2.tf`, `user_data.sh.tftpl`):** Amazon Linux 2023 (`x86_64`) EC2 instance (`t3.small` default) with encrypted 20 GB `gp3` volume, IMDSv2 with `hop_limit = 2` (so Docker containers can reach the IAM role), Elastic IP, 2 GB swap, Docker, and Docker Compose `v5.8.0`.
 - **Messaging (`sqs.tf`):** 3 production SQS queues (`shopsphere-prod-order-created`, `shopsphere-prod-payment-result`, `shopsphere-prod-notifications`) with 20s long polling and 3 matching `-dlq` dead-letter queues (`maxReceiveCount = 3`).
 - **Storage (`s3.tf`):** Private encrypted S3 bucket (`shopsphere-<account-id>-<region>`) blocking all public access and expiring `backups/` objects after 30 days.
+- **Monitoring & Alerts (`monitoring.tf`):** 8 CloudWatch log groups (`/shopsphere/prod/*`, 7-day retention), an SNS alert topic (`shopsphere-alerts`) subscribed to `alert_email`, 10 free-tier CloudWatch alarms (3 DLQs, `order-created` age, EC2 status check, EC2 CPU, host memory & disk, `order-service` 5xx & p95 latency), the `shopsphere-prod` CloudWatch dashboard (8 widgets), and 2 saved Logs Insights queries (`Trace by id`, `Errors last hour`).
 
 ## Prerequisites & Finding Your IP
 
@@ -25,7 +26,7 @@ Provisions the production AWS infrastructure for ShopSphere in `ap-south-1` usin
    ```powershell
    (Invoke-RestMethod -Uri "https://checkip.amazonaws.com").Trim() + "/32"
    ```
-3. Copy `terraform.tfvars.example` to `terraform.tfvars` and set both `ssh_allowed_cidr` (your `/32` IP) and `github_repository` (`owner/repo`):
+3. Copy `terraform.tfvars.example` to `terraform.tfvars` and set `ssh_allowed_cidr` (your `/32` IP), `github_repository` (`owner/repo`), `github_oidc_subject`, and `alert_email` (`you@example.com`):
    ```powershell
    cd infra\terraform
    Copy-Item terraform.tfvars.example terraform.tfvars
@@ -64,3 +65,4 @@ terraform destroy
 - **Public key error on `plan`/`apply`:** Confirm `~/.ssh/shopsphere-key.pub` exists or override `public_key_path` in `terraform.tfvars`.
 - **Bootstrap didn't finish or Docker command missing:** SSH into the instance and inspect `/var/log/shopsphere-bootstrap.log` and `cloud-init status --wait`.
 - **Containers inside EC2 get 403/timeout on AWS SDK calls:** Confirm `http_put_response_hop_limit = 2` in `ec2.tf` so Docker containers can reach IMDSv2.
+- **Alarm emails not arriving:** Confirm the SNS subscription email sent to `alert_email` after `terraform apply`.

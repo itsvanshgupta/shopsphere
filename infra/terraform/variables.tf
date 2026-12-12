@@ -111,3 +111,13 @@ variable "ecr_keep_images" {
     error_message = "ecr_keep_images must be at least 1."
   }
 }
+
+variable "alert_email" {
+  description = "Email address subscribed to CloudWatch alarm alerts via SNS."
+  type        = string
+
+  validation {
+    condition     = strcontains(var.alert_email, "@")
+    error_message = "alert_email must contain an '@' symbol (e.g. you@example.com)."
+  }
+}

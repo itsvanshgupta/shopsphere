@@ -49,3 +49,18 @@ output "github_actions_role_arn" {
   description = "ARN of the IAM role assumed by GitHub Actions via OIDC."
   value       = aws_iam_role.github_actions.arn
 }
+
+output "cloudwatch_dashboard_name" {
+  description = "Name of the CloudWatch production monitoring dashboard."
+  value       = aws_cloudwatch_dashboard.prod.dashboard_name
+}
+
+output "sns_topic_arn" {
+  description = "ARN of the SNS topic used for CloudWatch alarm email notifications."
+  value       = aws_sns_topic.alerts.arn
+}
+
+output "cloudwatch_log_group_names" {
+  description = "Map of service names to their CloudWatch log group names."
+  value       = { for name, lg in aws_cloudwatch_log_group.services : name => lg.name }
+}

@@ -95,6 +95,17 @@ jobs:
       - name: Lint shell scripts with ShellCheck
         run: shellcheck scripts/*.sh
 
+      - name: Validate Grafana dashboard JSON files
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = sorted(Path("monitoring/grafana").rglob("*.json")) if Path("monitoring/grafana").exists() else []
+          for f in files:
+              json.loads(f.read_text(encoding="utf-8"))
+          print(f"Validated {len(files)} Grafana JSON file(s).")
+          PY
+
       - name: Scan repository for secret patterns
         run: bash scripts/check_secrets.sh
 

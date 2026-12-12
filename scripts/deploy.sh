@@ -124,11 +124,78 @@ ensure_databases() {
   return 1
 }
 
+ensure_cloudwatch_agent() {
+  # Install and configure the CloudWatch host agent on EC2.
+  # Any failure here only warns so monitoring setup never blocks an app deploy.
+  local cfg_src="${APP_DIR}/monitoring/cloudwatch-agent.json"
+  local cfg_dest="/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json"
+  local cw_ctl="/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl"
+
+  if [ ! -f "$cfg_src" ]; then
+    echo "WARNING: ${cfg_src} not found; skipping CloudWatch agent setup."
+    return 0
+  fi
+
+  if [ ! -x "$cw_ctl" ] && ! rpm -q amazon-cloudwatch-agent >/dev/null 2>&1; then
+    echo "Installing amazon-cloudwatch-agent..."
+    if ! sudo dnf install -y amazon-cloudwatch-agent; then
+      echo "WARNING: Failed to install amazon-cloudwatch-agent; continuing deployment."
+      return 0
+    fi
+  fi
+
+  if ! sudo install -D -m 0644 "$cfg_src" "$cfg_dest"; then
+    echo "WARNING: Failed to copy CloudWatch agent config; continuing deployment."
+    return 0
+  fi
+
+  if ! sudo "$cw_ctl" -a fetch-config -m ec2 -s -c "file:${cfg_dest}"; then
+    echo "WARNING: Failed to start/restart amazon-cloudwatch-agent; continuing deployment."
+    return 0
+  fi
+
+  echo "CloudWatch agent configured and running."
+  return 0
+}
+
+check_log_groups() {
+  # Warn if expected CloudWatch Log Groups do not exist (awslogs-create-group is false).
+  local expected_groups=(
+    "/shopsphere/prod/mysql"
+    "/shopsphere/prod/user-service"
+    "/shopsphere/prod/product-service"
+    "/shopsphere/prod/order-service"
+    "/shopsphere/prod/payment-service"
+    "/shopsphere/prod/notification-service"
+    "/shopsphere/prod/ai-service"
+    "/shopsphere/prod/gateway"
+  )
+  local existing
+  if ! existing="$(aws logs describe-log-groups \
+    --log-group-name-prefix "/shopsphere/prod/" \
+    --region "$AWS_REGION" \
+    --query "logGroups[].logGroupName" \
+    --output text 2>/dev/null)"; then
+    echo "WARNING: Could not verify CloudWatch log groups in ${AWS_REGION}; continuing deployment."
+    return 0
+  fi
+
+  local group
+  for group in "${expected_groups[@]}"; do
+    if ! printf '%s\n' "$existing" | tr '\t' '\n' | grep -Fxq "$group"; then
+      echo "WARNING: CloudWatch log group missing: ${group} (create via Terraform)"
+    fi
+  done
+  return 0
+}
+
 deploy_tag() {
   local tag="$1"
   export IMAGE_TAG="$tag"
   docker compose -f docker-compose.prod.yml pull
   ensure_databases
+  ensure_cloudwatch_agent
+  check_log_groups
   docker compose -f docker-compose.prod.yml up -d --remove-orphans
   wait_for_healthy
   run_smoke_tests

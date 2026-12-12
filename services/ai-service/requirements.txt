@@ -6,3 +6,4 @@ cryptography
 python-dotenv
 PyJWT
 httpx
+boto3
