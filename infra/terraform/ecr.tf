@@ -9,6 +9,7 @@ locals {
     "order-service",
     "payment-service",
     "notification-service",
+    "ai-service",
     "gateway",
   ])
 }

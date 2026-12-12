@@ -20,7 +20,15 @@ from sqlalchemy.orm import Session, selectinload
 
 from consumer import SqsConsumer
 from database import Base, SessionLocal, engine, get_db
+from logging_config import get_trace_id, setup_logging
+from metrics import (
+    configure_metrics,
+    record_business_metric,
+    start_metrics_flusher,
+    stop_metrics_flusher,
+)
 from models import Order, OrderItem
+from request_context import RequestContextMiddleware
 from product_client import (
     ProductServiceUnavailableError,
     change_stock,
@@ -48,7 +56,8 @@ SQS_ORDER_CREATED_URL = os.getenv("SQS_ORDER_CREATED_URL", "")
 SQS_PAYMENT_RESULT_URL = os.getenv("SQS_PAYMENT_RESULT_URL", "")
 SQS_NOTIFICATIONS_URL = os.getenv("SQS_NOTIFICATIONS_URL", "")
 
-logging.basicConfig(level=logging.INFO)
+setup_logging("order-service")
+configure_metrics("order-service")
 logger = logging.getLogger("order-service")
 
 
@@ -64,9 +73,11 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
-            print(
-                f"MySQL not ready (attempt {attempt}/{max_retries}). "
-                f"Retrying in {delay_seconds}s..."
+            logger.warning(
+                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                attempt,
+                max_retries,
+                delay_seconds,
             )
             time.sleep(delay_seconds)
 
@@ -160,11 +171,13 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     if os.getenv("TESTING") != "1":
         payment_consumer.start()
+        start_metrics_flusher()
     try:
         yield
     finally:
         if os.getenv("TESTING") != "1":
             payment_consumer.stop()
+            stop_metrics_flusher()
 
 
 app = FastAPI(title="ShopSphere Order Service", lifespan=lifespan)
@@ -177,6 +190,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.exception_handler(ProductServiceUnavailableError)
@@ -232,7 +246,7 @@ def create_order(
     db: Session = Depends(get_db),
 ):
     """Create a new order, reserve stock, and publish an order.created event to SQS."""
-    trace_id = x_request_id or str(uuid.uuid4())
+    trace_id = get_trace_id() or x_request_id or str(uuid.uuid4())
     reduced_items: list[tuple[int, int]] = []
     order_items_to_save: list[OrderItem] = []
     total_amount = Decimal("0.00")
@@ -308,6 +322,7 @@ def create_order(
             detail="Order could not be queued, please try again",
         )
 
+    record_business_metric("OrdersCreated")
     return order
 
 
@@ -404,4 +419,5 @@ def get_order(
             detail="You do not have permission to view this order",
         )
 
+    record_business_metric("OrdersCreated")
     return order

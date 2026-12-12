@@ -25,6 +25,7 @@ jobs:
           - order-service
           - payment-service
           - notification-service
+          - ai-service
 
     steps:
       - name: Checkout repository
@@ -94,6 +95,17 @@ jobs:
       - name: Lint shell scripts with ShellCheck
         run: shellcheck scripts/*.sh
 
+      - name: Validate Grafana dashboard JSON files
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = sorted(Path("monitoring/grafana").rglob("*.json")) if Path("monitoring/grafana").exists() else []
+          for f in files:
+              json.loads(f.read_text(encoding="utf-8"))
+          print(f"Validated {len(files)} Grafana JSON file(s).")
+          PY
+
       - name: Scan repository for secret patterns
         run: bash scripts/check_secrets.sh
 
@@ -115,6 +127,11 @@ jobs:
           PAYMENT_FLAKY_RATE: "0"
           CIRCUIT_FAILURE_THRESHOLD: "5"
           CIRCUIT_RECOVERY_SECONDS: "30"
+          LLM_PROVIDER: gemini
+          LLM_MODEL: gemini-2.5-flash
+          LLM_API_KEY: dummy-llm-key
+          AI_DAILY_BUDGET: "200"
+          AI_USER_PER_MINUTE: "10"
         run: docker compose -f docker-compose.prod.yml config -q
 
   build-push:
@@ -140,6 +157,8 @@ jobs:
             context: ./services/payment-service
           - name: notification-service
             context: ./services/notification-service
+          - name: ai-service
+            context: ./services/ai-service
           - name: gateway
             context: ./gateway
 

@@ -3,6 +3,7 @@
 """FastAPI entry point for the ShopSphere Product Service."""
 
 from contextlib import asynccontextmanager
+import logging
 import os
 import time
 
@@ -13,7 +14,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
+from logging_config import setup_logging
+from metrics import configure_metrics, start_metrics_flusher, stop_metrics_flusher
 from models import Product
+from request_context import RequestContextMiddleware
 from schemas import (
     ProductCreate,
     ProductListResponse,
@@ -22,6 +26,10 @@ from schemas import (
     StockUpdate,
 )
 from seed import seed_products
+
+setup_logging("product-service")
+configure_metrics("product-service")
+logger = logging.getLogger("product-service")
 
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
@@ -36,9 +44,11 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
-            print(
-                f"MySQL not ready (attempt {attempt}/{max_retries}). "
-                f"Retrying in {delay_seconds}s..."
+            logger.warning(
+                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                attempt,
+                max_retries,
+                delay_seconds,
             )
             time.sleep(delay_seconds)
 
@@ -72,8 +82,13 @@ async def lifespan(app: FastAPI):
             seed_products(db)
         finally:
             db.close()
+        start_metrics_flusher()
 
-    yield
+    try:
+        yield
+    finally:
+        if os.getenv("TESTING") != "1":
+            stop_metrics_flusher()
 
 
 app = FastAPI(title="ShopSphere Product Service", lifespan=lifespan)
@@ -86,6 +101,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.get("/health")

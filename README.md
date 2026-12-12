@@ -38,11 +38,13 @@ ShopSphere is a cloud-native, microservices-based e-commerce platform designed t
 | `GET /api/health/order` | `order-service:8003/health` | Order Service health + consumer counters |
 | `GET /api/health/payment` | `payment-service:8004/health` | Payment Service health + consumer counters |
 | `GET /api/health/notification` | `notification-service:8005/health` | Notification Service health + consumer counters |
+| `GET /api/health/ai` | `ai-service:8006/health` | AI Service health, model, circuit state & budget |
 | `/api/users/*` | `user-service:8001/users/*` | Rate limited (`5r/s`, `burst=10`); `/internal/*` is NOT exposed |
 | `/api/products*` | `product-service:8002/products*` | Supports sub-paths and query strings |
 | `/api/orders*` | `order-service:8003/orders*` | Supports sub-paths and query strings |
 | `/api/payments*` | `payment-service:8004/payments*` | Supports `/by-order/{id}` and `/stats` |
 | `/api/notifications*` | `notification-service:8005/notifications*` | Supports `?order_id=` and `/stats` |
+| `/api/ai*` | `ai-service:8006/ai*` | Stricter limit (`1r/s`, `burst=5`); RAG `/ask`, `/categories`, `/products/top` |
 
 ### Stopping the Stack
 
@@ -170,11 +172,11 @@ ShopSphere uses the **Brazilian E-Commerce Public Dataset by Olist** from Kaggle
 
 ```mermaid
 flowchart LR
-    Push["Push / PR"] --> Test["pytest + coverage (5 services)"]
+    Push["Push / PR"] --> Test["pytest + coverage (6 services)"]
     Push --> Validate["Terraform + Nginx + ShellCheck + Compose + Secrets"]
     Test --> Gate{"Push to main?"}
     Validate --> Gate
-    Gate -->|"Yes"| Build["Build & Push SHA Images to ECR"]
+    Gate -->|"Yes"| Build["Build & Push 7 SHA Images to ECR"]
     Build --> Deploy["Deploy via AWS SSM (deploy.sh)"]
     Deploy --> Smoke["Health & Smoke Tests"]
     Smoke -->|"Pass"| Done["Save .deployed_tag & Prune"]
@@ -209,11 +211,26 @@ All credentials come from **GitHub OIDC** (`id-token: write`) and **AWS SSM Para
   ```bash
   sudo -u ec2-user bash /opt/shopsphere/scripts/load_olist_prod.sh
   ```
+- **Load Olist reviews into `aidb` in production (after CSVs are synced from S3):**
+  ```bash
+  sudo -u ec2-user bash /opt/shopsphere/scripts/load_reviews_prod.sh
+  ```
 - **Take a MySQL backup to S3 (`s3://<S3_BUCKET>/backups/<timestamp>.sql.gz`):**
   ```bash
   sudo -u ec2-user bash /opt/shopsphere/scripts/backup_mysql.sh
   ```
 
-Status: Day 10 complete
+## Monitoring
+
+- **Structured JSON Logs (`logging_config.py` + `request_context.py`):** Every Python service emits single-line JSON logs (`ts`, `level`, `service`, `trace_id`, `message`, plus `method`, `path`, `status`, `duration_ms` for HTTP requests). `X-Request-ID` is preserved from incoming requests or generated cleanly, stored in a `contextvar` across HTTP calls and SQS consumers (`consumer.py`), and returned to callers while excluding `/health` and never logging bodies, passwords, tokens, or API keys.
+- **Production Log Shipping (`awslogs`):** [docker-compose.prod.yml](docker-compose.prod.yml) uses Docker's non-blocking `awslogs` driver (`max-buffer-size: 4m`, `awslogs-create-group: "false"`) sending container stdout to `/shopsphere/prod/<service>`.
+- **Application Metrics (`metrics.py`):** Controlled by `METRICS_ENABLED` (default off locally, `"true"` in production). A thread-safe per-minute aggregator flushes `Requests`, `Errors5xx`, `LatencyMs` (5 ms rounded `Values`/`Counts` histogram for p95), and business metrics (`OrdersCreated`, `PaymentsSucceeded`, `PaymentsFailed`, `AiAnswers`, `AiDegraded`) to CloudWatch namespace `ShopSphere` (dimension `Service=<service>`), dropping batches with a warning on flush failure so requests are never impacted.
+- **Host Metrics (`monitoring/cloudwatch-agent.json`):** `amazon-cloudwatch-agent` collects `mem_used_percent` and `disk_used_percent` for `/` every 60s under namespace `ShopSphere/Host` (dimension `InstanceId`). `scripts/deploy.sh` configures the agent and checks log groups with warnings only so monitoring issues never fail a deployment.
+- **Traffic Generator (`scripts/traffic_demo.py`):** Generates mixed product, order, error (`404`/`409`), and optional AI (`--with-ai`) traffic for dashboards:
+  ```powershell
+  python scripts/traffic_demo.py --base-url http://localhost:8080/api --minutes 5 --rps 2 --with-ai
+  ```
+
+Status: Day 12 complete
 
 Pipeline check.

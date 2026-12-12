@@ -36,7 +36,7 @@ resource "aws_iam_role" "github_actions" {
   })
 }
 
-# Permissions for GitHub Actions to push images to our 6 ECR repositories
+# Permissions for GitHub Actions to push images to our ECR repositories
 # and run deployment commands on the EC2 server via AWS SSM (without SSH).
 resource "aws_iam_role_policy" "github_actions" {
   name = "${var.project}-github-actions-policy"

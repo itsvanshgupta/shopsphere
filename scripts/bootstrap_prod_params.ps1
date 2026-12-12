@@ -113,7 +113,9 @@ function Ensure-SsmParameter {
         [Parameter(Mandatory = $false)]
         [string]$Value = "",
         [Parameter(Mandatory = $false)]
-        [int]$RandomLength = 0
+        [int]$RandomLength = 0,
+        [Parameter(Mandatory = $false)]
+        [switch]$PromptSecure
     )
 
     $FullName = "$Prefix/$ShortName"
@@ -136,7 +138,21 @@ function Ensure-SsmParameter {
         exit 1
     }
 
-    if ($RandomLength -gt 0) {
+    if ($PromptSecure) {
+        $SecureInput = Read-Host "Enter $ShortName" -AsSecureString
+        $Bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecureInput)
+        try {
+            $ActualValue = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($Bstr)
+        }
+        finally {
+            [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($Bstr)
+        }
+        if ([string]::IsNullOrWhiteSpace($ActualValue)) {
+            Write-Error "$ShortName cannot be empty."
+            exit 1
+        }
+    }
+    elseif ($RandomLength -gt 0) {
         $ActualValue = New-RandomAlphanumeric -Length $RandomLength
     }
     else {
@@ -167,6 +183,7 @@ Ensure-SsmParameter -ShortName "DB_ROOT_PASSWORD" -Type "SecureString" -RandomLe
 Ensure-SsmParameter -ShortName "DB_PASSWORD"      -Type "SecureString" -RandomLength 32
 Ensure-SsmParameter -ShortName "JWT_SECRET"       -Type "SecureString" -RandomLength 64
 Ensure-SsmParameter -ShortName "INTERNAL_API_KEY" -Type "SecureString" -RandomLength 32
+Ensure-SsmParameter -ShortName "LLM_API_KEY"      -Type "SecureString" -PromptSecure
 
 # 6. Plain String parameters
 Ensure-SsmParameter -ShortName "DB_USER"                 -Type "String" -Value "shop"
@@ -178,6 +195,10 @@ Ensure-SsmParameter -ShortName "S3_BUCKET"               -Type "String" -Value $
 Ensure-SsmParameter -ShortName "SQS_ORDER_CREATED_URL"   -Type "String" -Value $SqsOrderCreatedUrl
 Ensure-SsmParameter -ShortName "SQS_PAYMENT_RESULT_URL"  -Type "String" -Value $SqsPaymentResultUrl
 Ensure-SsmParameter -ShortName "SQS_NOTIFICATIONS_URL"   -Type "String" -Value $SqsNotificationsUrl
+Ensure-SsmParameter -ShortName "LLM_PROVIDER"            -Type "String" -Value "gemini"
+Ensure-SsmParameter -ShortName "LLM_MODEL"               -Type "String" -Value "gemini-2.5-flash"
+Ensure-SsmParameter -ShortName "AI_DAILY_BUDGET"         -Type "String" -Value "100"
+Ensure-SsmParameter -ShortName "AI_USER_PER_MINUTE"      -Type "String" -Value "5"
 
 # 7. List only parameter NAMES and TYPES at the end (never values)
 Write-Host "`n=== Parameters in $Prefix ($Region) ===" -ForegroundColor Green

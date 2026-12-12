@@ -4,6 +4,7 @@
 
 from contextlib import asynccontextmanager
 import hmac
+import logging
 import os
 from pathlib import Path
 import time
@@ -16,7 +17,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database import Base, engine, get_db
+from logging_config import setup_logging
+from metrics import configure_metrics, start_metrics_flusher, stop_metrics_flusher
 from models import User
+from request_context import RequestContextMiddleware
 from schemas import (
     TokenResponse,
     UserInternalResponse,
@@ -41,6 +45,10 @@ if len(_resolved_path.parents) > 2:
 
 INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
 
+setup_logging("user-service")
+configure_metrics("user-service")
+logger = logging.getLogger("user-service")
+
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
     """Try connecting to MySQL up to max_retries times before failing."""
@@ -54,9 +62,11 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
-            print(
-                f"MySQL not ready (attempt {attempt}/{max_retries}). "
-                f"Retrying in {delay_seconds}s..."
+            logger.warning(
+                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                attempt,
+                max_retries,
+                delay_seconds,
             )
             time.sleep(delay_seconds)
 
@@ -67,7 +77,13 @@ async def lifespan(app: FastAPI):
     if os.getenv("TESTING") != "1":
         wait_for_database(max_retries=5, delay_seconds=3)
     Base.metadata.create_all(bind=engine)
-    yield
+    if os.getenv("TESTING") != "1":
+        start_metrics_flusher()
+    try:
+        yield
+    finally:
+        if os.getenv("TESTING") != "1":
+            stop_metrics_flusher()
 
 
 app = FastAPI(title="ShopSphere User Service", lifespan=lifespan)
@@ -80,6 +96,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.get("/health")

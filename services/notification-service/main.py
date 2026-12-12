@@ -18,7 +18,10 @@ from sqlalchemy.orm import Session
 
 from consumer import SqsConsumer
 from database import Base, SessionLocal, engine, get_db
+from logging_config import setup_logging
+from metrics import configure_metrics, start_metrics_flusher, stop_metrics_flusher
 from models import Notification
+from request_context import RequestContextMiddleware
 from resilience import (
     CircuitBreaker,
     CircuitOpenError,
@@ -39,7 +42,8 @@ SQS_NOTIFICATIONS_URL = os.getenv("SQS_NOTIFICATIONS_URL", "")
 USER_SERVICE_URL = os.getenv("USER_SERVICE_URL", "http://localhost:8001").rstrip("/")
 INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "")
 
-logging.basicConfig(level=logging.INFO)
+setup_logging("notification-service")
+configure_metrics("notification-service")
 logger = logging.getLogger("notification-service")
 
 # Circuit breaker protecting internal calls to User Service.
@@ -58,9 +62,11 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
-            print(
-                f"MySQL not ready (attempt {attempt}/{max_retries}). "
-                f"Retrying in {delay_seconds}s..."
+            logger.warning(
+                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                attempt,
+                max_retries,
+                delay_seconds,
             )
             time.sleep(delay_seconds)
 
@@ -199,11 +205,13 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     if os.getenv("TESTING") != "1":
         notification_consumer.start()
+        start_metrics_flusher()
     try:
         yield
     finally:
         if os.getenv("TESTING") != "1":
             notification_consumer.stop()
+            stop_metrics_flusher()
 
 
 app = FastAPI(title="ShopSphere Notification Service", lifespan=lifespan)
@@ -216,6 +224,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.get("/health")

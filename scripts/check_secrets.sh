@@ -9,12 +9,12 @@ MATCHES=$(grep -rnE \
   --exclude-dir=node_modules \
   --exclude-dir=__pycache__ \
   --exclude="check_secrets.sh" \
-  "AKIA|sk-" "$REPO_ROOT" || true)
+  "AKIA|sk-|AIza|gsk_" "$REPO_ROOT" || true)
 
 if [ -n "$MATCHES" ]; then
-  echo "WARNING: Potential secrets detected (matched 'AKIA' or 'sk-'):"
+  echo "WARNING: Potential secrets detected (matched 'AKIA', 'sk-', 'AIza', or 'gsk_'):"
   echo "$MATCHES"
   exit 1
 fi
 
-echo "OK: No secret patterns ('AKIA' or 'sk-') found."
+echo "OK: No secret patterns ('AKIA', 'sk-', 'AIza', 'gsk_') found."

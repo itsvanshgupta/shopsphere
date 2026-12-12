@@ -1,0 +1,195 @@
+{
+  "uid": "shopsphere-prod-overview",
+  "title": "ShopSphere Production Overview",
+  "tags": ["shopsphere", "aws", "cloudwatch"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "editable": true,
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Requests per Minute by Service",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Requests", "statistic": "Sum", "period": "60", "dimensions": { "Service": "user-service" }, "matchExact": true, "label": "user-service" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Requests", "statistic": "Sum", "period": "60", "dimensions": { "Service": "product-service" }, "matchExact": true, "label": "product-service" },
+        { "refId": "C", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Requests", "statistic": "Sum", "period": "60", "dimensions": { "Service": "order-service" }, "matchExact": true, "label": "order-service" },
+        { "refId": "D", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Requests", "statistic": "Sum", "period": "60", "dimensions": { "Service": "payment-service" }, "matchExact": true, "label": "payment-service" },
+        { "refId": "E", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Requests", "statistic": "Sum", "period": "60", "dimensions": { "Service": "notification-service" }, "matchExact": true, "label": "notification-service" },
+        { "refId": "F", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Requests", "statistic": "Sum", "period": "60", "dimensions": { "Service": "ai-service" }, "matchExact": true, "label": "ai-service" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP 5xx Errors by Service",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Errors5xx", "statistic": "Sum", "period": "60", "dimensions": { "Service": "user-service" }, "matchExact": true, "label": "user-service" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Errors5xx", "statistic": "Sum", "period": "60", "dimensions": { "Service": "product-service" }, "matchExact": true, "label": "product-service" },
+        { "refId": "C", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Errors5xx", "statistic": "Sum", "period": "60", "dimensions": { "Service": "order-service" }, "matchExact": true, "label": "order-service" },
+        { "refId": "D", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Errors5xx", "statistic": "Sum", "period": "60", "dimensions": { "Service": "payment-service" }, "matchExact": true, "label": "payment-service" },
+        { "refId": "E", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Errors5xx", "statistic": "Sum", "period": "60", "dimensions": { "Service": "notification-service" }, "matchExact": true, "label": "notification-service" },
+        { "refId": "F", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "Errors5xx", "statistic": "Sum", "period": "60", "dimensions": { "Service": "ai-service" }, "matchExact": true, "label": "ai-service" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "p95 Latency (ms) by Service",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "LatencyMs", "statistic": "p95", "period": "60", "dimensions": { "Service": "user-service" }, "matchExact": true, "label": "user-service" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "LatencyMs", "statistic": "p95", "period": "60", "dimensions": { "Service": "product-service" }, "matchExact": true, "label": "product-service" },
+        { "refId": "C", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "LatencyMs", "statistic": "p95", "period": "60", "dimensions": { "Service": "order-service" }, "matchExact": true, "label": "order-service" },
+        { "refId": "D", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "LatencyMs", "statistic": "p95", "period": "60", "dimensions": { "Service": "payment-service" }, "matchExact": true, "label": "payment-service" },
+        { "refId": "E", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "LatencyMs", "statistic": "p95", "period": "60", "dimensions": { "Service": "notification-service" }, "matchExact": true, "label": "notification-service" },
+        { "refId": "F", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "LatencyMs", "statistic": "p95", "period": "60", "dimensions": { "Service": "ai-service" }, "matchExact": true, "label": "ai-service" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Orders Created per Minute",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "OrdersCreated", "statistic": "Sum", "period": "60", "dimensions": { "Service": "order-service" }, "matchExact": true, "label": "OrdersCreated" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Payments Succeeded vs Failed",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "PaymentsSucceeded", "statistic": "Sum", "period": "60", "dimensions": { "Service": "payment-service" }, "matchExact": true, "label": "PaymentsSucceeded" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "PaymentsFailed", "statistic": "Sum", "period": "60", "dimensions": { "Service": "payment-service" }, "matchExact": true, "label": "PaymentsFailed" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "AI Answers vs Degraded",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "AiAnswers", "statistic": "Sum", "period": "60", "dimensions": { "Service": "ai-service" }, "matchExact": true, "label": "AiAnswers" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere", "metricName": "AiDegraded", "statistic": "Sum", "period": "60", "dimensions": { "Service": "ai-service" }, "matchExact": true, "label": "AiDegraded" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "SQS Queue Depth (Visible Messages)",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateNumberOfMessagesVisible", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-order-created" }, "matchExact": true, "label": "order-created" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateNumberOfMessagesVisible", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-payment-result" }, "matchExact": true, "label": "payment-result" },
+        { "refId": "C", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateNumberOfMessagesVisible", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-notifications" }, "matchExact": true, "label": "notifications" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "SQS Oldest Message Age (Seconds)",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateAgeOfOldestMessage", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-order-created" }, "matchExact": true, "label": "order-created" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateAgeOfOldestMessage", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-payment-result" }, "matchExact": true, "label": "payment-result" },
+        { "refId": "C", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateAgeOfOldestMessage", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-notifications" }, "matchExact": true, "label": "notifications" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Dead-Letter Queue (DLQ) Messages",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateNumberOfMessagesVisible", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-order-created-dlq" }, "matchExact": true, "label": "order-created-dlq" },
+        { "refId": "B", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateNumberOfMessagesVisible", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-payment-result-dlq" }, "matchExact": true, "label": "payment-result-dlq" },
+        { "refId": "C", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/SQS", "metricName": "ApproximateNumberOfMessagesVisible", "statistic": "Maximum", "period": "60", "dimensions": { "QueueName": "shopsphere-prod-notifications-dlq" }, "matchExact": true, "label": "notifications-dlq" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "EC2 CPU Utilization (%)",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 24 },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "AWS/EC2", "metricName": "CPUUtilization", "statistic": "Average", "period": "300", "dimensions": { "InstanceId": ["*"] }, "matchExact": false, "label": "EC2 CPU %" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Host Memory Usage (%)",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 24 },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere/Host", "metricName": "mem_used_percent", "statistic": "Average", "period": "60", "dimensions": { "InstanceId": ["*"] }, "matchExact": false, "label": "Memory Used %" }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Host Root Disk Usage (%)",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 24 },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "queryMode": "Metrics", "metricQueryType": 0, "metricEditorMode": 0, "namespace": "ShopSphere/Host", "metricName": "disk_used_percent", "statistic": "Average", "period": "60", "dimensions": { "path": "/" }, "matchExact": false, "label": "Disk Used % (/)" }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Latest Service Errors (Logs Insights)",
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 32 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryMode": "Logs",
+          "expression": "fields @timestamp, service, trace_id, message, path, status\n| filter level = \"ERROR\"\n| sort @timestamp desc\n| limit 50",
+          "logGroups": [
+            { "arn": "/shopsphere/prod/user-service", "name": "/shopsphere/prod/user-service" },
+            { "arn": "/shopsphere/prod/product-service", "name": "/shopsphere/prod/product-service" },
+            { "arn": "/shopsphere/prod/order-service", "name": "/shopsphere/prod/order-service" },
+            { "arn": "/shopsphere/prod/payment-service", "name": "/shopsphere/prod/payment-service" },
+            { "arn": "/shopsphere/prod/notification-service", "name": "/shopsphere/prod/notification-service" },
+            { "arn": "/shopsphere/prod/ai-service", "name": "/shopsphere/prod/ai-service" },
+            { "arn": "/shopsphere/prod/gateway", "name": "/shopsphere/prod/gateway" },
+            { "arn": "/shopsphere/prod/mysql", "name": "/shopsphere/prod/mysql" }
+          ]
+        }
+      ]
+    }
+  ]
+}
