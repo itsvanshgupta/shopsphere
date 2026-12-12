@@ -1,0 +1,4 @@
+# The gateway image is built from the repository root: send it only what it needs.
+*
+!gateway
+!frontend

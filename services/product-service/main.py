@@ -6,11 +6,13 @@ from contextlib import asynccontextmanager
 import logging
 import os
 import time
+from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import inspect, text, update
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, inspect, text, update
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
@@ -19,17 +21,24 @@ from metrics import configure_metrics, start_metrics_flusher, stop_metrics_flush
 from models import Product
 from request_context import RequestContextMiddleware
 from schemas import (
+    CategoryCount,
     ProductCreate,
     ProductListResponse,
     ProductResponse,
     ProductUpdate,
     StockUpdate,
 )
+from security import require_internal_key
 from seed import seed_products
 
 setup_logging("product-service")
 configure_metrics("product-service")
 logger = logging.getLogger("product-service")
+
+
+# MySQL errnos 1044/1045 (access denied) and 1049 (unknown DB) are fatal config errors;
+# retrying will not fix missing grants, so log clearly and stop instead of looping.
+FATAL_MYSQL_ERRNOS = {1044, 1045, 1049}
 
 
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
@@ -40,14 +49,32 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 connection.execute(text("SELECT 1"))
             return
         except SQLAlchemyError as exc:
+            orig = getattr(exc, "orig", None)
+            errno = orig.args[0] if getattr(orig, "args", None) else None
+            if errno in FATAL_MYSQL_ERRNOS:
+                logger.error(
+                    "Database permission or missing database error (errno=%s): %s. "
+                    "Verify DB credentials/grants and run infra/mysql/ensure_databases.sql.",
+                    errno,
+                    exc,
+                )
+                raise RuntimeError(
+                    f"Database permission/configuration error (errno={errno})"
+                ) from exc
             if attempt == max_retries:
+                logger.error(
+                    "Could not connect to MySQL after %s attempts: %s",
+                    max_retries,
+                    exc,
+                )
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
             logger.warning(
-                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                "MySQL not ready (attempt %s/%s): %s. Retrying in %ss...",
                 attempt,
                 max_retries,
+                exc,
                 delay_seconds,
             )
             time.sleep(delay_seconds)
@@ -93,15 +120,31 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="ShopSphere Product Service", lifespan=lifespan)
 
-# Development only: allow all origins so frontend/local tools can call this API easily.
+# The web UI is served by the gateway (same origin), so only explicitly listed
+# origins get CORS access. Tokens travel in the Authorization header, not cookies.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:8080").split(",")
+        if origin.strip()
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.add_middleware(RequestContextMiddleware)
+
+
+@app.exception_handler(OperationalError)
+def database_unavailable_handler(request: Request, exc: OperationalError) -> JSONResponse:
+    """A database outage is temporary: tell the caller to retry instead of a bare 500."""
+    logger.error("Database unavailable: %s", exc.orig)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database unavailable, please try again"},
+        headers={"Retry-After": "5"},
+    )
 
 
 @app.get("/health")
@@ -118,6 +161,7 @@ def list_products(
     search: str | None = None,
     min_price: float | None = Query(default=None, ge=0),
     max_price: float | None = Query(default=None, ge=0),
+    sort: Literal["default", "price_asc", "price_desc", "newest"] = "default",
     db: Session = Depends(get_db),
 ):
     """List products with optional filtering by category, name search, price, and pagination."""
@@ -135,7 +179,13 @@ def list_products(
 
     total = query.count()
     offset = (page - 1) * page_size
-    items = query.order_by(Product.id).offset(offset).limit(page_size).all()
+    ordering = {
+        "default": (Product.id,),
+        "price_asc": (Product.price, Product.id),
+        "price_desc": (Product.price.desc(), Product.id),
+        "newest": (Product.created_at.desc(), Product.id.desc()),
+    }[sort]
+    items = query.order_by(*ordering).offset(offset).limit(page_size).all()
 
     return ProductListResponse(
         items=items,
@@ -143,6 +193,19 @@ def list_products(
         page=page,
         page_size=page_size,
     )
+
+
+# Must be defined before /products/{product_id} so "categories" is not read as an ID.
+@app.get("/products/categories", response_model=list[CategoryCount])
+def list_categories(db: Session = Depends(get_db)):
+    """Return every category with its product count, biggest first."""
+    rows = (
+        db.query(Product.category, func.count(Product.id))
+        .group_by(Product.category)
+        .order_by(func.count(Product.id).desc(), Product.category)
+        .all()
+    )
+    return [CategoryCount(category=name, count=count) for name, count in rows]
 
 
 @app.get("/products/{product_id}", response_model=ProductResponse)
@@ -161,6 +224,7 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
     "/products",
     response_model=ProductResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_internal_key)],
 )
 def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
     """Create a new product in the catalog."""
@@ -178,7 +242,11 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
     return product
 
 
-@app.put("/products/{product_id}", response_model=ProductResponse)
+@app.put(
+    "/products/{product_id}",
+    response_model=ProductResponse,
+    dependencies=[Depends(require_internal_key)],
+)
 def update_product(
     product_id: int,
     payload: ProductUpdate,
@@ -201,7 +269,7 @@ def update_product(
     return product
 
 
-@app.delete("/products/{product_id}")
+@app.delete("/products/{product_id}", dependencies=[Depends(require_internal_key)])
 def delete_product(product_id: int, db: Session = Depends(get_db)):
     """Delete a product from the catalog."""
     product = db.get(Product, product_id)
@@ -216,7 +284,11 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
     return {"message": "Product deleted", "id": product_id}
 
 
-@app.patch("/products/{product_id}/stock", response_model=ProductResponse)
+@app.patch(
+    "/products/{product_id}/stock",
+    response_model=ProductResponse,
+    dependencies=[Depends(require_internal_key)],
+)
 def adjust_stock(
     product_id: int,
     payload: StockUpdate,

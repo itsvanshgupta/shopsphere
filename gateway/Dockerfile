@@ -1,8 +1,11 @@
-# Use the lightweight official Nginx 1.27 Alpine image
-FROM nginx:1.27-alpine
+# Build from the repository root: docker build -f gateway/Dockerfile .
+FROM nginx:1.31-alpine
+# Pull in security fixes released after the base image was built.
+RUN apk upgrade --no-cache
 
-# Replace the default Nginx configuration with our API Gateway config
-COPY nginx.conf /etc/nginx/nginx.conf
+COPY gateway/nginx.conf /etc/nginx/nginx.conf
+# Optional env vars (API_RATE, LOGIN_RATE, AI_RATE) override the rate limits at start-up.
+COPY --chmod=0755 gateway/30-rate-limits.sh /docker-entrypoint.d/30-rate-limits.sh
+COPY frontend/ /usr/share/nginx/html/
 
-# Expose HTTP port 80 inside the container
 EXPOSE 80

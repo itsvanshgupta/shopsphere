@@ -82,6 +82,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       AWS_REGION: ${AWS_REGION}
       METRICS_ENABLED: "true"
       METRICS_NAMESPACE: ShopSphere
@@ -118,6 +119,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       PRODUCT_SERVICE_URL: http://product-service:8002
       AWS_REGION: ${AWS_REGION}
       SQS_ORDER_CREATED_URL: ${SQS_ORDER_CREATED_URL}
@@ -269,6 +271,8 @@ services:
     # Only the gateway is exposed on port 80; MySQL and backend services stay internal.
     ports:
       - "80:80"
+    # Only core commerce services block gateway startup.
+    # A nice-to-have feature (ai-service) must never take the whole shop down (graceful degradation).
     depends_on:
       user-service:
         condition: service_healthy
@@ -279,8 +283,6 @@ services:
       payment-service:
         condition: service_healthy
       notification-service:
-        condition: service_healthy
-      ai-service:
         condition: service_healthy
     logging:
       driver: awslogs

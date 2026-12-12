@@ -10,6 +10,8 @@ Manages ShopSphere's product catalog, search and filtering, inventory stock upda
 - `POST /products` — Creates a new product (`price > 0`, `stock >= 0`).
 - `PUT /products/{id}` — Updates an existing product.
 - `DELETE /products/{id}` — Deletes a product by ID.
+
+All write routes (`POST`, `PUT`, `DELETE`, `PATCH`) require the `X-Internal-Key` header and are blocked at the gateway.
 - `PATCH /products/{id}/stock` — Atomically adjusts stock (`{"change": -2}`), returning `409` if stock would drop below `0`.
 
 ## How to Run

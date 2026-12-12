@@ -89,6 +89,7 @@ def change_stock(product_id: int, change: int) -> dict:
         response = httpx.patch(
             url,
             json={"change": change},
+            headers={"X-Internal-Key": os.getenv("INTERNAL_API_KEY", "")},
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
         if response.status_code == status.HTTP_404_NOT_FOUND:

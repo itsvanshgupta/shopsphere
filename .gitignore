@@ -239,3 +239,6 @@ data/**/*.csv
 eval_results.json
 node_modules/
 
+
+# Raw load test output (summaries are in docs/load-test-report.md)
+load-results/

@@ -41,7 +41,16 @@ else:
     )
 
     # pool_pre_ping verifies the MySQL connection is alive before running queries.
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    # FastAPI runs sync endpoints in up to 40 threads. The default pool (5 + 10) made
+    # threads queue for a connection and time out under load, so match the thread count.
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "30")),
+        pool_timeout=10,
+        pool_recycle=1800,
+    )
 
 # SessionLocal creates one database session per HTTP request.
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

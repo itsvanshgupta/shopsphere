@@ -12,10 +12,11 @@ import threading
 import time
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, inspect, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database import Base, engine, get_db
@@ -73,6 +74,11 @@ def _enforce_user_rate_limit(user_id: int) -> None:
         timestamps.append(now)
 
 
+# MySQL errnos 1044/1045 (access denied) and 1049 (unknown DB) are fatal config errors;
+# retrying will not fix missing grants, so log clearly and stop instead of looping.
+FATAL_MYSQL_ERRNOS = {1044, 1045, 1049}
+
+
 def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
     """Try connecting to MySQL up to max_retries times before failing."""
     for attempt in range(1, max_retries + 1):
@@ -81,14 +87,32 @@ def wait_for_database(max_retries: int = 5, delay_seconds: int = 3) -> None:
                 connection.execute(text("SELECT 1"))
             return
         except SQLAlchemyError as exc:
+            orig = getattr(exc, "orig", None)
+            errno = orig.args[0] if getattr(orig, "args", None) else None
+            if errno in FATAL_MYSQL_ERRNOS:
+                logger.error(
+                    "Database permission or missing database error (errno=%s): %s. "
+                    "Verify DB credentials/grants and run infra/mysql/ensure_databases.sql.",
+                    errno,
+                    exc,
+                )
+                raise RuntimeError(
+                    f"Database permission/configuration error (errno={errno})"
+                ) from exc
             if attempt == max_retries:
+                logger.error(
+                    "Could not connect to MySQL after %s attempts: %s",
+                    max_retries,
+                    exc,
+                )
                 raise RuntimeError(
                     f"Could not connect to MySQL after {max_retries} attempts"
                 ) from exc
             logger.warning(
-                "MySQL not ready (attempt %s/%s). Retrying in %ss...",
+                "MySQL not ready (attempt %s/%s): %s. Retrying in %ss...",
                 attempt,
                 max_retries,
+                exc,
                 delay_seconds,
             )
             time.sleep(delay_seconds)
@@ -129,15 +153,31 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="ShopSphere AI Service", lifespan=lifespan)
 
-# Development only: allow all origins so frontend/local tools can call this API easily.
+# The web UI is served by the gateway (same origin), so only explicitly listed
+# origins get CORS access. Tokens travel in the Authorization header, not cookies.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "http://localhost:8080").split(",")
+        if origin.strip()
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.add_middleware(RequestContextMiddleware)
+
+
+@app.exception_handler(OperationalError)
+def database_unavailable_handler(request: Request, exc: OperationalError) -> JSONResponse:
+    """A database outage is temporary: tell the caller to retry instead of a bare 500."""
+    logger.error("Database unavailable: %s", exc.orig)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database unavailable, please try again"},
+        headers={"Retry-After": "5"},
+    )
 
 
 @app.get("/health")

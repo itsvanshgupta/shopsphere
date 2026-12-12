@@ -5,7 +5,7 @@ set -uo pipefail
 export MSYS_NO_PATHCONV=1
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SERVICES=("user-service" "product-service" "order-service" "payment-service" "notification-service")
+SERVICES=("user-service" "product-service" "order-service" "payment-service" "notification-service" "ai-service")
 
 ANY_FAILURE=0
 TOTAL_PASSED=0

@@ -82,3 +82,37 @@ def test_ai_business_metrics_and_no_secret_logs(monkeypatch, client, db_session,
         logging_config.setup_logging("ai-service")
         metrics.set_cloudwatch_client(None)
         metrics.reset_metrics()
+
+
+def test_wait_for_database_fails_fast_and_logs_on_permission_error(monkeypatch):
+    """Fatal MySQL permission errors (1044/1045/1049) fail immediately and log clearly."""
+    from sqlalchemy.exc import OperationalError
+    import main
+
+    attempts = 0
+    buf = io.StringIO()
+    logging_config.setup_logging("ai-service", stream=buf)
+
+    class BrokenEngine:
+        def connect(self):
+            nonlocal attempts
+            attempts += 1
+            orig = Exception(1044, "Access denied for user 'shop'@'%' to database 'aidb'")
+            raise OperationalError("SELECT 1", {}, orig)
+
+    monkeypatch.setattr(main, "engine", BrokenEngine())
+    try:
+        try:
+            main.wait_for_database(max_retries=5, delay_seconds=1)
+            assert False, "Expected RuntimeError on MySQL permission error"
+        except RuntimeError as exc:
+            assert "errno=1044" in str(exc)
+
+        assert attempts == 1
+        records = [json.loads(line) for line in buf.getvalue().strip().splitlines()]
+        assert any(
+            r["level"] == "ERROR" and "ensure_databases.sql" in r["message"]
+            for r in records
+        )
+    finally:
+        logging_config.setup_logging("ai-service")

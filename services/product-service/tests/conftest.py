@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 os.environ["TESTING"] = "1"
+os.environ["INTERNAL_API_KEY"] = "test-internal-key"
 
 SERVICE_DIR = Path(__file__).resolve().parents[1]
 if str(SERVICE_DIR) not in sys.path:
@@ -28,7 +29,7 @@ def fresh_database():
 @pytest.fixture()
 def client():
     """FastAPI TestClient with lifespan enabled."""
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={"X-Internal-Key": "test-internal-key"}) as test_client:
         yield test_client
 
 
