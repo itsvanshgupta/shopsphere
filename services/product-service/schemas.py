@@ -49,6 +49,13 @@ class ProductResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CategoryCount(BaseModel):
+    """One category name and how many products it has."""
+
+    category: str
+    count: int
+
+
 class ProductListResponse(BaseModel):
     """Paginated list of products returned by GET /products."""
 

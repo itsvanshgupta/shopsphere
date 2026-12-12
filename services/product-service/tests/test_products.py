@@ -134,3 +134,47 @@ def test_patch_stock_reduces_stock_and_blocks_negative_with_409(client, sample_p
     fetched = client.get(f"/products/{pid}")
     assert fetched.status_code == 200
     assert fetched.json()["stock"] == 7
+
+
+def test_product_writes_require_internal_key(client, sample_product):
+    pid = sample_product["id"]
+    for headers in ({"X-Internal-Key": ""}, {"X-Internal-Key": "wrong"}):
+        assert client.post("/products", headers=headers, json={"name": "x", "category": "c", "price": 1, "stock": 1}).status_code == 403
+        assert client.put(f"/products/{pid}", headers=headers, json={"price": 1}).status_code == 403
+        assert client.patch(f"/products/{pid}/stock", headers=headers, json={"change": 5}).status_code == 403
+        assert client.delete(f"/products/{pid}", headers=headers).status_code == 403
+    unchanged = client.get(f"/products/{pid}").json()
+    assert (unchanged["price"], unchanged["stock"]) == (120.0, 10)
+
+
+def test_categories_and_price_sorting(client):
+    for name, category, price in [("A", "toys", 30), ("B", "toys", 10), ("C", "books", 20)]:
+        client.post("/products", json={"name": name, "category": category, "price": price, "stock": 1})
+
+    assert client.get("/products/categories").json() == [
+        {"category": "toys", "count": 2},
+        {"category": "books", "count": 1},
+    ]
+    cheap = [p["name"] for p in client.get("/products?sort=price_asc").json()["items"]]
+    assert cheap == ["B", "C", "A"]
+    dear = [p["name"] for p in client.get("/products?sort=price_desc").json()["items"]]
+    assert dear == ["A", "C", "B"]
+    assert client.get("/products?sort=bogus").status_code == 422
+
+
+def test_database_outage_returns_503(client):
+    from sqlalchemy.exc import OperationalError
+
+    from database import get_db
+    from main import app
+
+    def broken_db():
+        raise OperationalError("SELECT 1", {}, Exception("server has gone away"))
+
+    app.dependency_overrides[get_db] = broken_db
+    try:
+        response = client.get("/products")
+    finally:
+        app.dependency_overrides.clear()
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"

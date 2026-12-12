@@ -141,3 +141,37 @@ def test_json_logs_include_trace_id_and_never_leak_secrets(client):
         assert isinstance(register_logs[0]["duration_ms"], (int, float))
     finally:
         logging_config.setup_logging("user-service")
+
+
+def test_wait_for_database_fails_fast_and_logs_on_permission_error(monkeypatch):
+    """Fatal MySQL permission errors (1044/1045/1049) fail immediately and log clearly."""
+    from sqlalchemy.exc import OperationalError
+    import main
+
+    attempts = 0
+    buf = io.StringIO()
+    logging_config.setup_logging("user-service", stream=buf)
+
+    class BrokenEngine:
+        def connect(self):
+            nonlocal attempts
+            attempts += 1
+            orig = Exception(1045, "Access denied for user 'shop'@'%'")
+            raise OperationalError("SELECT 1", {}, orig)
+
+    monkeypatch.setattr(main, "engine", BrokenEngine())
+    try:
+        try:
+            main.wait_for_database(max_retries=5, delay_seconds=1)
+            assert False, "Expected RuntimeError on MySQL permission error"
+        except RuntimeError as exc:
+            assert "errno=1045" in str(exc)
+
+        assert attempts == 1
+        records = [json.loads(line) for line in buf.getvalue().strip().splitlines()]
+        assert any(
+            r["level"] == "ERROR" and "ensure_databases.sql" in r["message"]
+            for r in records
+        )
+    finally:
+        logging_config.setup_logging("user-service")

@@ -31,30 +31,64 @@ updates:
     schedule:
       interval: "weekly"
 
+  - package-ecosystem: "pip"
+    directory: "/services/ai-service"
+    schedule:
+      interval: "weekly"
+
   - package-ecosystem: "docker"
     directory: "/services/user-service"
     schedule:
       interval: "weekly"
+    ignore:
+      # Python 3.12 is pinned on purpose; only patch updates are wanted.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "docker"
     directory: "/services/product-service"
     schedule:
       interval: "weekly"
+    ignore:
+      # Python 3.12 is pinned on purpose; only patch updates are wanted.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "docker"
     directory: "/services/order-service"
     schedule:
       interval: "weekly"
+    ignore:
+      # Python 3.12 is pinned on purpose; only patch updates are wanted.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "docker"
     directory: "/services/payment-service"
     schedule:
       interval: "weekly"
+    ignore:
+      # Python 3.12 is pinned on purpose; only patch updates are wanted.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "docker"
     directory: "/services/notification-service"
     schedule:
       interval: "weekly"
+    ignore:
+      # Python 3.12 is pinned on purpose; only patch updates are wanted.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: "docker"
+    directory: "/services/ai-service"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # Python 3.12 is pinned on purpose; only patch updates are wanted.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "docker"
     directory: "/gateway"

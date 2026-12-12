@@ -29,10 +29,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: "pip"
@@ -59,7 +59,7 @@ jobs:
 
       - name: Upload coverage artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-${{ matrix.service }}
           path: services/${{ matrix.service }}/coverage.xml
@@ -73,10 +73,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v4
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
           terraform_wrapper: false
 
@@ -89,11 +91,14 @@ jobs:
 
       - name: Build gateway image and run nginx -t
         run: |
-          docker build -t shopsphere-gateway-validate ./gateway
+          docker build -t shopsphere-gateway-validate -f gateway/Dockerfile .
           docker run --rm shopsphere-gateway-validate nginx -t
 
       - name: Lint shell scripts with ShellCheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh scripts/tests/*.sh gateway/*.sh
+
+      - name: Test deploy and rollback logic with fake docker and aws
+        run: docker run --rm -v "$PWD:/repo:ro" python:3.12 bash /repo/scripts/tests/test_deploy.sh
 
       - name: Validate Grafana dashboard JSON files
         run: |
@@ -108,6 +113,18 @@ jobs:
 
       - name: Scan repository for secret patterns
         run: bash scripts/check_secrets.sh
+
+      - name: Scan git history for secrets (gitleaks)
+        run: >-
+          docker run --rm -v "$PWD:/repo"
+          zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --no-banner
+
+      - name: Check frontend JavaScript syntax
+        run: |
+          for file in frontend/js/*.js; do
+            node --input-type=module --check < "$file"
+          done
 
       - name: Validate production Docker Compose config
         env:
@@ -134,9 +151,40 @@ jobs:
           AI_USER_PER_MINUTE: "10"
         run: docker compose -f docker-compose.prod.yml config -q
 
+  scan:
+    name: Image scan (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-scan-${{ matrix.name }}-${{ github.ref }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [user-service, product-service, order-service, payment-service, notification-service, ai-service, gateway]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build image
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          if [ "$NAME" = "gateway" ]; then
+            docker build -t scan-target -f gateway/Dockerfile .
+          else
+            docker build -t scan-target "services/$NAME"
+          fi
+
+      - name: Fail on fixable CRITICAL vulnerabilities (Trivy)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          aquasec/trivy@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+          image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress scan-target
+
   build-push:
     name: Build & Push (${{ matrix.name }})
-    needs: [test, validate]
+    needs: [test, validate, scan]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -160,29 +208,31 @@ jobs:
           - name: ai-service
             context: ./services/ai-service
           - name: gateway
-            context: ./gateway
+            context: .
+            dockerfile: gateway/Dockerfile
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Log in to Amazon ECR
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build and push immutable SHA image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile || format('{0}/Dockerfile', matrix.context) }}
           push: true
           tags: ${{ steps.login-ecr.outputs.registry }}/shopsphere/${{ matrix.name }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
@@ -203,12 +253,28 @@ jobs:
 
     steps:
       - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
+      - name: Check that the server is running
+        id: server
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          STATE=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query "Reservations[0].Instances[0].State.Name" --output text)
+          echo "state=${STATE}" >> "$GITHUB_OUTPUT"
+          if [ "$STATE" != "running" ]; then
+            MESSAGE="Server is ${STATE}, so nothing was deployed. Images for ${GITHUB_SHA} are in ECR. Start the instance, then re-run this job."
+            echo "::warning title=Deploy skipped::${MESSAGE}"
+            echo "### Deploy skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "${MESSAGE}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Deploy via AWS SSM and wait for result
+        if: steps.server.outputs.state == 'running'
         env:
           INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
           TARGET_SHA: ${{ github.sha }}
@@ -228,6 +294,8 @@ jobs:
               "set -euo pipefail",
               "touch /var/log/shopsphere-deploy.log && chown ec2-user:ec2-user /var/log/shopsphere-deploy.log",
               "if [ ! -d /opt/shopsphere/.git ]; then mkdir -p /opt/shopsphere && chown ec2-user:ec2-user /opt/shopsphere && sudo -u ec2-user git clone " + repo_url + " /opt/shopsphere; fi",
+              "sudo -u ec2-user git -C /opt/shopsphere fetch origin main",
+              "sudo -u ec2-user git -C /opt/shopsphere checkout -f " + sha,
               "sudo -u ec2-user REPO_URL=" + repo_url + " bash /opt/shopsphere/scripts/deploy.sh " + sha,
           ]
           print(json.dumps({"commands": cmds}))
@@ -236,7 +304,7 @@ jobs:
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --timeout-seconds 300 \
+            --timeout-seconds 600 \
             --parameters file://params.json \
             --query "Command.CommandId" \
             --output text)
@@ -328,5 +396,8 @@ jobs:
 
           if [ "$TIMED_OUT" -eq 1 ] || [ "$STATUS" != "Success" ]; then
             echo "Deployment failed with SSM status: ${STATUS}"
+            # Surface the key lines as an annotation on the run page.
+            KEY_LINES=$(printf '%s\n%s\n' "$STDOUT" "$STDERR" | grep -E "ERROR|FAIL|ROLL|Timed out|Smoke test" | tail -n 8 | tr '\n' ';' || true)
+            echo "::error title=Deploy failed::${KEY_LINES:-no output captured}"
             exit 1
           fi

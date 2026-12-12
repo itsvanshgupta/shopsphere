@@ -61,6 +61,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 10s
@@ -86,6 +87,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       PRODUCT_SERVICE_URL: http://product-service:8002
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
@@ -196,11 +198,20 @@ services:
       - shopsphere-net
 
   gateway:
-    build: ./gateway
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      # Leave empty to keep the built-in limits; raise only for load tests.
+      API_RATE: ${API_RATE:-}
+      LOGIN_RATE: ${LOGIN_RATE:-}
+      AI_RATE: ${AI_RATE:-}
     container_name: shopsphere-gateway
     restart: unless-stopped
     ports:
       - "8080:80"
+    # Only core commerce services block gateway startup.
+    # A nice-to-have feature (ai-service) must never take the whole shop down (graceful degradation).
     depends_on:
       user-service:
         condition: service_healthy
@@ -211,8 +222,6 @@ services:
       payment-service:
         condition: service_healthy
       notification-service:
-        condition: service_healthy
-      ai-service:
         condition: service_healthy
     networks:
       - shopsphere-net

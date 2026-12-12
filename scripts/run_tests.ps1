@@ -7,7 +7,8 @@ $Services = @(
     "product-service",
     "order-service",
     "payment-service",
-    "notification-service"
+    "notification-service",
+    "ai-service"
 )
 
 $Results = @()

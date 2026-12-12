@@ -38,7 +38,7 @@ flowchart LR
     Q3 --> NotificationService
 ```
 
-1. All customer requests enter through the Nginx API Gateway on port `8080`, which routes public `/api/*` paths and never exposes internal endpoints like `/internal/users/{id}`.
+1. All customer requests enter through the Nginx API Gateway on port `8080`, which routes public `/api/*` paths and never exposes internal endpoints like `/internal/users/{id}`. The same gateway serves the web UI from `/`. Product writes are not reachable from outside: order-service changes stock with the internal key.
 2. When a user places an order, the Order Service checks prices and reserves stock via the Product Service, saves the order as `PENDING`, and publishes `order.created` to the first SQS queue.
 3. The Payment Service consumes `order.created` idempotently (keyed by `order_id`), charges or rejects the order (`PAYMENT_MAX_AMOUNT`), and publishes `payment.completed` or `payment.failed` to `SQS_PAYMENT_RESULT_URL`.
 4. The Order Service consumes the payment result, marks the order `PAID` (publishing `order.confirmed`) or restores stock and marks it `CANCELLED` (publishing `order.cancelled`) to `SQS_NOTIFICATIONS_URL`.

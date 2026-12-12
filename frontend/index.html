@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ShopSphere: a cloud-native microservices shop with an AI review assistant.">
+  <title>ShopSphere</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="wrap bar">
+      <a class="brand" href="#/"><img src="/favicon.svg" alt="" width="28" height="28">ShopSphere</a>
+      <nav id="nav" aria-label="Main">
+        <a href="#/shop" data-route="shop">Shop</a>
+        <a href="#/assistant" data-route="assistant">Ask the Store</a>
+        <a href="#/orders" data-route="orders">Orders</a>
+        <a href="#/insights" data-route="insights">Insights</a>
+        <a href="#/status" data-route="status">Status</a>
+      </nav>
+      <div class="actions">
+        <a class="cart-link" href="#/cart">Cart <span id="cart-count" class="pill">0</span></a>
+        <span id="account"></span>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="wrap" tabindex="-1">
+    <noscript>ShopSphere needs JavaScript to run.</noscript>
+  </main>
+  <footer class="wrap foot">
+    <span>Portfolio project: FastAPI microservices, AWS SQS, Docker, Terraform.</span>
+    <span>Catalog data: Olist Brazilian E-Commerce. Payments are simulated.</span>
+  </footer>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>
